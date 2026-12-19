@@ -96,7 +96,7 @@ The plugin is two files that talk over `postMessage`: **`code.ts`** runs in Figm
 
 Systemic Auditor is free and stays that way. If it saves you time, you can [buy me a coffee on Ko-fi](https://ko-fi.com/alfremiranda). Bug reports and ideas are welcome in [Issues](https://github.com/alfremiranda/systemic-auditor/issues).
 
-Made by [Alfredo Miranda](https://alfremiranda.com), product designer in Barranquilla.
+Made by [Alfredo Miranda](https://alfremiranda.com), product designer in Barranquilla. The design story behind it: [case study](https://www.alfremiranda.com/projects/systemic).
 
 ## License
 
