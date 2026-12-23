@@ -6,40 +6,55 @@
     <title>Systemic Auditor</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Funnel+Display:wght@700&family=Manrope:wght@400;500;600;700;800&display=swap" />
     <style>
 
       :root {
         --font-sans: Manrope, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Inter, Arial;
-        --bg: #05080a;
-        --panel: #0b0f14;
+        /* Same names and values as the color tokens in the Figma file (color/bg/*, color/border/*, …) */
+        --bg: #07090a;
+        --panel: #07090a;
+        --surface: #131619;
+        --surface-raised: #171a1d;
+        --border: #334155;
+        --border-hover: #64748b;
+        --border-selected: #cbd5e1;
+        --text-secondary: #cbd5e1;
+        --text-muted: #94a3b8;
         --stroke: rgba(255, 255, 255, 0.10);
         --stroke-2: rgba(255, 255, 255, 0.16);
-        --text: rgba(255, 255, 255, 0.94);
+        --text: #f8fafc;
         --muted: rgba(255, 255, 255, 0.62);
         --muted-2: rgba(255, 255, 255, 0.50);
         --issue-row-min-h: 48px;
-        --issues-tease-h: 60px;
-        --issues-bottom-gap: 14px;
 
-        --orange: #f59e0b;
+        --orange: #fdba74;
         --cyan: #22d3ee;
         --red: #f87171;
-        --violet: #a78bfa;
+        --violet: #a47bf6;
+        --teal: #2dd4bf;
+        --pink: #f472b6;
+        --blue: #60a5fa;
+        --amber: #f59e0b;
         --lime: #A3E635;
         --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
       }
 
       /* Celebration (A-grade) */
       .celebrateMsg{
-        margin: 8px 0 0;
-        font-size: 14px;
-        font-weight: 700;
-        line-height: 18px;
-        color: rgba(255,255,255,.70);
+        margin: 2px 0 0;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 16px;
+        color: var(--text-secondary);
       }
 
-      .statusCard[data-celebrate="true"]::after{
+      body:not([data-loading]) .statusCard[data-celebrate="true"]::after{
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        pointer-events: none;
         background: radial-gradient(140px 240px at 90% 40%, rgba(163,230,53,.18), transparent 70%);
       }
 
@@ -68,13 +83,24 @@
       @media (prefers-reduced-motion: reduce){
         .confettiWrap span{ animation: none; display: none; }
       }
+      /* Fix all stays at the bottom of the panel. In a window too short for the whole layout, .content
+         scrolls and this sticks to its bottom edge; ::before hides the rows passing underneath. */
       .autofixAll{
-        padding: 10px 12px;
-        border-top: 1px solid rgba(255,255,255,.06);
-        background: rgba(255,255,255,.02);
+        position: sticky;
+        bottom: 0; /* measured from inside .content's padding */
+        z-index: 4;
+        flex: 0 0 auto;
       }
-      .autofixAllBtn{
+      .autofixAll::before{
+        content: "";
+        position: absolute;
+        inset: -12px 0 -14px;
+        background: linear-gradient(transparent, var(--panel) 12px);
+        pointer-events: none;
+      }
+      .btn.autofixAllBtn{
         width: 100%;
+        height: 48px;
       }
 
       .tooltip{
@@ -82,7 +108,7 @@
         left: 50%;
         bottom: 48px;
         transform: translateX(-50%);
-        background: rgba(15,23,42,.92);
+        background: #0f172a; /* opaque: it opens over chips and rows */
         color: rgba(255,255,255,.90);
         border: 1px solid rgba(255,255,255,.12);
         border-radius: 10px;
@@ -102,7 +128,7 @@
         bottom: -6px;
         transform: translateX(-50%);
         border: 6px solid transparent;
-        border-top-color: rgba(15,23,42,.92);
+        border-top-color: #0f172a;
       }
       @media (prefers-reduced-motion: reduce){
         .tooltip{ transition: none; }
@@ -155,10 +181,10 @@
 
       .content {
         margin-right: 4px; /* keeps the east resize handle off the scrollbar */
-        padding: 14px 16px 16px; /* condensed for small-screen use */
+        padding: 12px 10px 14px 14px; /* 14px each side, with the 4px margin */
         display: flex;
         flex-direction: column;
-        gap: 14px;
+        gap: 12px;
         min-height: 0;
         flex: 1 1 auto;
         overflow-y: auto;
@@ -195,90 +221,89 @@
 
       .header h1 {
         margin: 0;
-        color: #F8FAFC;
+        color: var(--text);
         font-family: "Funnel Display", var(--font-sans);
-        font-size: 19px;
+        font-size: 17px;
         font-style: normal;
         font-weight: 700;
-        line-height: 22px;
+        line-height: 24px;
         letter-spacing: 0;
       }
       .header p {
         margin: 0;
-        font-size: 13px;
-        line-height: 18px;
-        color: var(--muted);
+        font-size: 12px;
+        line-height: 16px;
+        color: var(--text-muted);
       }
       .headerBar{
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding-bottom: 6px;
         gap: 12px;
       }
       .supportBtn{
-        height: 32px;
-        padding: 0 12px;
+        height: 24px;
+        padding: 0 10px;
         border-radius: 999px;
-        border: 1px solid rgba(255,255,255,.12);
-        background: rgba(255,255,255,.04);
-        color: rgba(255,255,255,.86);
+        border: 1px solid var(--border);
+        background: var(--surface-raised);
+        color: var(--text-secondary);
         font-family: var(--font-sans);
-        font-size: 12px;
-        font-weight: 700;
+        font-size: 11px;
+        font-weight: 600;
         cursor: pointer;
         display: inline-flex;
         align-items: center;
-        gap: 6px;
+        gap: 5px;
         white-space: nowrap;
       }
       .supportBtn[hidden]{ display: none; }
-      .supportBtn svg{ width: 14px; height: 14px; color: var(--red); }
-      .supportBtn:hover{ border-color: rgba(255,255,255,.18); background: rgba(255,255,255,.07); color: #fff; }
+      .supportBtn svg{ width: 12px; height: 12px; color: var(--red); }
+      .supportBtn:hover{ border-color: var(--border-hover); color: var(--text); }
       .supportBtn:active{ transform: translateY(1px); }
 
       /* Buttons */
       .actions {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 10px;
+        display: flex;
+        gap: 8px;
       }
+      #scanBtn{ flex: 1 1 auto; min-width: 0; }
 
       .btn {
-        height: 38px;
+        height: 36px;
+        padding: 0 12px;
         border-radius: 8px;
-        border: 1px solid var(--stroke);
-        background: rgba(255,255,255,.04);
+        border: 1px solid var(--border);
+        background: var(--surface-raised);
         color: var(--text);
         font-family: var(--font-sans);
         font-weight: 600;
-        font-size: 14px;
-        letter-spacing: 0.1px;
+        font-size: 13px;
         font-feature-settings: "kern" 1, "liga" 1;
-        -webkit-font-smoothing: antialiased;
         cursor: pointer;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        gap: 10px;
+        gap: 8px;
+        flex-shrink: 0;
+        white-space: nowrap;
         transition: transform var(--dur-fast) var(--ease), border-color var(--dur) var(--ease), background var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
         user-select: none;
       }
+      .btnSquare{
+        width: 36px;
+        padding: 0;
+      }
       .btnLabel{
-        font-family: var(--font-sans);
         font-weight: 600;
-        font-size: 14px;
         line-height: 20px;
-        display: inline-block;
-        transform: translateY(0);
-        transition: transform var(--dur-fast) var(--ease);
       }
       .btnIcon{
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 14px;
-        height: 14px;
+        width: 18px;
+        height: 18px;
         flex-shrink: 0;
       }
       .btnIcon svg{
@@ -286,77 +311,16 @@
         height: 100%;
         display: block;
       }
-
-      /* Scan selection hover: subtle, smooth micro-interaction (no size jump) */
-      #scanBtn{
-        position: relative;
-        overflow: hidden;
-        /* Keep base button surface as-is; hover adds animated lime gradient */
-      }
-
-      /* animated text */
-      #scanBtn .btnLabel{
-        font-size: 14px;
-        display: inline-block;
-        transform: translate3d(0,0,0);
-        transition: transform var(--dur) var(--ease), letter-spacing var(--dur) var(--ease), opacity var(--dur) var(--ease);
-        will-change: transform;
-      }
-
-      #scanBtn:hover .btnLabel{
-        transform: translate3d(0,-1px,0);
-        letter-spacing: 0.2px;
-        opacity: 0.98;
-      }
-
-      /* Animated monochromatic lime gradient (hover only) */
-      /* Animate the button background itself (more visible than blend-mode overlays) */
-      #scanBtn{
-        background-image: none;
-        background-size: 240% 100%;
-        background-position: 0% 50%;
-      }
-
-      #scanBtn:hover{
-        /* Lime-only range: dark → base → light → base → dark */
-        background-image: linear-gradient(
-          90deg,
-          #65A30D 0%,
-          #A3E635 22%,
-          #D9F99D 50%,
-          #A3E635 78%,
-          #65A30D 100%
-        );
-      }
-
-      /* Optional soft sheen so the motion reads even on bright displays */
-      #scanBtn::before{
-        content: "";
-        position: absolute;
-        inset: 0;
-        border-radius: 8px;
-        background: radial-gradient(140px 40px at 50% 0%, rgba(255,255,255,0.22), transparent 70%);
-        opacity: 0;
-        transition: opacity var(--dur) var(--ease);
-        pointer-events: none;
-      }
-      #scanBtn:hover::before{ opacity: 1; }
-
-      @media (prefers-reduced-motion: reduce){
-        #scanBtn .btnLabel,
-        #scanBtn::before{ transition: none !important; animation: none !important; }
-        #scanBtn:hover .btnLabel{ transform: none; letter-spacing: 0; }
-        #scanBtn:hover{ animation: none !important; background-image: none; }
-        #scanBtn:hover::before{ opacity: 0; }
-      }
-      .btn:hover { border-color: var(--stroke-2); }
+      .btn:hover { border-color: var(--border-hover); }
       .btn:active { transform: translateY(1px); }
-      .btn:disabled { opacity: .55; cursor: not-allowed; }
+      .btn:disabled { opacity: .6; cursor: not-allowed; }
+      .btn[aria-expanded="true"]{
+        border-color: var(--border-selected);
+        background: rgba(248,250,252,.10);
+      }
       /* One visible keyboard focus style across the UI (lime on dark is 12:1) */
       button:focus-visible,
       .fixOption:focus-visible,
-      .statCard:focus-visible,
-      .sectionHeader:focus-visible,
       .row:focus-visible,
       .switch:has(input:focus-visible){
         outline: 2px solid var(--lime);
@@ -368,151 +332,110 @@
       .ignoredRestore:focus-visible{
         outline-offset: -2px;
       }
-      /* The issues toolbar has only 2px before .sectionBody clips */
-      .toolbarBtn:focus-visible,
-      .ignoredLink:focus-visible{
-        outline-offset: 0;
-      }
       /* No visible box of their own: round them so the ring isn't square */
-      .ignoredLink,
+      .linkBtn,
       .ignoredRestore,
       .ignoredRestoreAll{ border-radius: 4px; }
-      .healthInfoBtn{ border-radius: 999px; }
+      .infoBtn{ border-radius: 999px; }
       /* Room for the 4px ring when focus scrolls a control to the top or bottom edge */
       .scrollY,
       .fixMenu,
       .ignoredList{
         scroll-padding-block: 8px;
       }
-      /* Health Gauge (single source of truth — 120px) */
-      .healthGaugeWrap{
-        width: 120px;
-        padding: 6px 0;
-        display: flex;
-        align-items: center;
-        justify-content: flex-end;
-        flex-shrink: 0;
-      }
-      body[data-fixing="true"] .healthGaugeChart [data-role="active"]{
-        animation: none;
-      }
-      body[data-fixing="true"] .healthGaugeGrade{
-        animation: gaugeBeat 1.2s ease-in-out infinite;
-      }
-
-      .healthGauge{
-        width: 120px;
-        height: 60px;
+      .content{ scroll-padding-bottom: 72px; } /* clear of the pinned Fix all button */
+      /* Health ring: a 40px progress ring with the percent inside (updateGauge) */
+      .healthRing{
         position: relative;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
+        width: 40px;
+        height: 40px;
+        flex: 0 0 auto;
+        color: var(--text-muted); /* updateGauge() sets the score color */
       }
-
-      .healthGaugeChart{
-        width: 120px;
-        height: 60px;
-        position: relative;
-        overflow: visible;
-      }
-
-      .healthGaugeChart svg{
+      .healthRing svg{
         width: 100%;
         height: 100%;
         display: block;
+        transform: rotate(-90deg); /* start at 12 o'clock */
       }
-
-      .healthGaugeGrade{
+      .healthRing circle{
+        fill: none;
+        stroke-width: 4;
+      }
+      .healthRing [data-role="track"]{ stroke: #1e293b; }
+      .healthRing [data-role="active"]{
+        stroke: currentColor;
+        transition: stroke-dasharray 700ms var(--ease), stroke var(--dur) var(--ease);
+      }
+      .healthRing[data-instant="true"] [data-role="active"]{ transition: none; }
+      .healthRingValue{
         position: absolute;
-        bottom: 4px;
-        left: 0;
-        width: 100%;
+        inset: 0;
         display: flex;
+        align-items: center;
         justify-content: center;
-        align-items: flex-end;
-        font-weight: 800;
-        font-size: 24px;
-        line-height: 1;
-        letter-spacing: -1px;
-        color: #f59e0b;
-        pointer-events: none;
-      }
-
-      .healthGaugeLabel{
-        margin-top: 6px;
-        font-size: 12px;
-        font-weight: 500;
-        line-height: 16px; /* 133.333% of 12px */
+        font-size: 11px;
+        font-weight: 700;
         letter-spacing: -0.2px;
-        white-space: nowrap;
-        color: rgba(255,255,255,.50);
+        font-variant-numeric: tabular-nums;
+      }
+      body[data-fixing="true"] .healthRingValue{
+        animation: gaugeBeat 1.2s ease-in-out infinite;
       }
 
-      /* Gauge controls */
-      .healthGauge[data-show-label="false"] .healthGaugeLabel{ display: none; }
-      .healthGauge[data-show-grade="false"] .healthGaugeGrade{ display: none; }
+      /* Views. body[data-view] (setView): "idle" and "no-selection" show the checks; "results" shows the
+         scan, with the checks one click away behind #checksBtn (body[data-checks="open"]). */
+      #results,
+      #noSelectionState{ display: none; }
+      body[data-view="results"]:not([data-checks="open"]) #results{ display: flex; }
+      body[data-view="results"]:not([data-checks="open"]) #checksPanel,
+      body[data-view="results"] .tagline,
+      body[data-view="results"] #checksHint,
+      body[data-view="no-selection"] #checksHint,
+      body:not([data-view="results"]) #checksBtn{ display: none; }
+      body[data-view="no-selection"] #noSelectionState{ display: block; }
+      body[data-loading="true"] #secIssues{ display: none; }
 
-      #results{
-        display: flex;
-        flex-direction: column;
-        gap: 14px;
-        min-height: 0;
-        flex: 1 1 auto;
-        opacity: 0;
-        transform: translateY(6px);
-        transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease);
-      }
-      #resultsContent{
-        display: flex;
-        flex-direction: column;
-        gap: 14px;
-        min-height: 0;
-        flex: 1 1 auto;
-      }
+      /* Every level grows to fill the window; only #issuesBox may shrink, down to its min-height.
+         Below that .content scrolls. So the window never has to resize to fit the list. */
+      #results,
       #secIssues{
-        display: flex;
         flex-direction: column;
-        min-height: 0;
+        gap: 12px;
         flex: 1 1 auto;
       }
-      #results.isVisible{
-        opacity: 1;
-        transform: translateY(0);
-        pointer-events: auto;
-      }
-      /* Staggered entry for data-driven blocks */
-      #results.isVisible .statusCard{ animation: fadeUp var(--dur-slow) var(--ease) both; }
-      #results.isVisible .statsGrid{ animation: fadeUp var(--dur-slow) var(--ease) both; animation-delay: 40ms; }
-      #results.isVisible #secIssues{ animation: fadeUp var(--dur-slow) var(--ease) both; animation-delay: 70ms; }
-      
+      #secIssues{ display: flex; }
+      #secIssues[hidden]{ display: none; }
+      /* Only ignored issues left: nothing to filter, sort, select or list. */
+      #secIssues[data-empty="true"] :is(.filterChips, #sortBtnWrap, #selectAllWrap, #issuesBox){ display: none; }
+      .statusCard{ animation: fadeUp var(--dur-slow) var(--ease) both; }
+      #secIssues{ animation: fadeUp var(--dur-slow) var(--ease) backwards; animation-delay: 40ms; }
+
      @media (prefers-reduced-motion: reduce){
       .autofixInline.isVisible{ animation: none !important; }
-      body[data-fixing="true"] .healthGaugeGrade{ animation: none !important; }
+      body[data-fixing="true"] .healthRingValue{ animation: none !important; }
+      .healthRing [data-role="active"]{ transition: none; }
       .loadingRing{ animation: spin 0.8s linear infinite !important; } /* keep the spinner turning, drop the pulse */
-      #results{ transition: none; }
       .btn{ transition: none; }
-      .sectionBody{ transition: none; }
-      .statusCard, .statsGrid, #secIssues, .noSelectionCard, .row{ animation: none !important; }
-      #scanBtn .btnLabel{ transition: none !important; }
+      .statusCard, #secIssues, .noSelectionCard, .row{ animation: none !important; }
     }
 
       .btnPrimary {
-        background: #A3E635;
-        font-weight: 800;
+        background: radial-gradient(44px 20px at 28% 0%, rgba(255,255,255,.28), transparent) #A3E635;
         color: #0f172a;
-        border-color: rgba(248,250,252,.22);
+        border-color: transparent;
         position: relative;
         overflow: hidden;
       }
-      .btnPrimary:hover {
+      .btnPrimary:hover:not(:disabled) {
+        border-color: transparent;
         box-shadow: 0 10px 15px -3px rgba(247, 254, 231, 0.15), 0 4px 6px 1px rgba(163, 230, 53, 0.10);
       }
 
       .btnPrimary::after {
         content: "";
         position: absolute;
-        inset: 0;
+        inset: -1px; /* over the 1px border */
         border-radius: 8px;
         padding: 2px;
         background: linear-gradient(90deg, #4D7C0F, #D9F99D);
@@ -524,7 +447,7 @@
         transition: opacity .18s ease;
         pointer-events: none;
       }
-      .btnPrimary:hover::after { opacity: 1; }
+      .btnPrimary:hover:not(:disabled)::after { opacity: 1; }
 
       .spinner {
         width: 14px;
@@ -558,117 +481,81 @@
         to { opacity: 1; transform: translateY(0); }
       }
 
-      /* Collapsible */
-      .sectionHeader {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 4px 2px;
-        cursor: pointer;
-        user-select: none;
-      }
-      .sectionHeader h3 {
-        margin: 0;
-        font-size: 14px;
-        font-weight: 700;
-      }
-      .chev {
-        width: 24px;
-        height: 24px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        opacity: .95;
-        transition: opacity .12s ease, transform .18s ease;
-      }
-
-      /* Inline SVG chevron used in plugin (preferred for environments
-         where webfonts are blocked). */
-      .chevIcon {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 24px;
-        height: 24px;
-        color: #ffffff; /* icon color */
-      }
-      .chevIcon svg {
-        width: 24px;
-        height: 24px;
-        display: block;
-        fill: none;
-        stroke: currentColor;
-        stroke-width: 1.8;
-        stroke-linecap: round;
-        stroke-linejoin: round;
-        transition: transform .18s ease, opacity .12s ease, color .12s ease;
-        opacity: 1;
-      }
-
-      /* Keep chev background transparent; icon is white. Add smooth transitions. */
-      .section .chev{
-        background: transparent;
-        border-radius: 6px;
-        transition: transform .18s ease, opacity .12s ease;
-      }
-      .sectionBody {
-        overflow: hidden;
-        max-height: 900px;
-        opacity: 1;
-        transform: translateY(0);
-        transition: max-height .22s ease, opacity var(--dur) var(--ease), transform var(--dur) var(--ease);
+      /* Checks */
+      #checksPanel{
         display: flex;
         flex-direction: column;
-        min-height: 0;
+        gap: 10px;
       }
-      #secIssues > .sectionBody{
-        flex: 1 1 auto;
-        min-height: 0;
+      .checksHead{
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
       }
-      .section[data-open="false"] .sectionBody {
-        max-height: 0;
-        opacity: 0;
-        transform: translateY(-2px);
-        visibility: hidden;
-        transition: max-height .22s ease, opacity var(--dur) var(--ease), transform var(--dur) var(--ease), visibility 0s linear .22s;
+      .checksHead h2 {
+        margin: 0;
+        font-size: 13px;
+        line-height: 18px;
+        font-weight: 700;
       }
-
-      /* Options grid */
+      .checksCount{
+        font-size: 12px;
+        line-height: 16px;
+        font-weight: 500;
+        color: var(--text-muted);
+      }
+      .checksHint,
+      .noSelectionCard{
+        margin: 0;
+        padding: 10px 12px;
+        border-radius: 8px;
+        font-size: 12px;
+        line-height: 16px;
+        font-weight: 500;
+      }
+      .checksHint{
+        border: 1px dashed var(--border);
+        color: var(--text-muted);
+      }
+      .noSelectionCard{
+        border: 1px solid rgba(245,158,11,.45);
+        background: rgba(245,158,11,.10);
+        color: var(--text);
+        animation: softPop var(--dur-slow) var(--ease) both;
+      }
       .optionsGrid {
         display: grid;
         grid-template-columns: 1fr 1fr;
         gap: 8px;
-        margin-top: 6px;
       }
 
       .optCard {
-        border: 1px solid var(--stroke);
-        background: rgba(255,255,255,.03);
+        border: 1px solid rgba(248,250,252,.30);
+        background: rgba(248,250,252,.05);
         border-radius: 8px;
-        padding: 8px;
+        padding: 10px;
         display: flex;
-        gap: 8px;
+        gap: 10px;
         align-items: flex-start;
-        font-family: var(--font-sans);
-        -webkit-font-smoothing: antialiased;
-        letter-spacing: 0.15px;
+        cursor: pointer;
+        transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
       }
-      .optCard:hover { border-color: var(--stroke-2); }
+      .optCard:hover { background: rgba(248,250,252,.10); border-color: rgba(248,250,252,.45); }
 
-      .optText { display: flex; flex-direction: column; gap: 2px; }
-      .optLabel { font-size: 12px; font-weight: 600; font-family: var(--font-sans); letter-spacing: 0.2px; }
-      .optDesc { font-size: 11px; color: var(--muted-2); line-height: 14px; font-family: var(--font-sans); }
+      .optText { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+      .optLabel { font-size: 13px; line-height: 20px; font-weight: 600; }
+      .optDesc { font-size: 12px; line-height: 16px; color: var(--text-muted); }
 
       .switch {
-        /* Rounded square checkbox (matches reference) */
-        width: 22px;
-        height: 22px;
-        border-radius: 7px;
-        border: 2px solid rgba(255,255,255,.36);
+        /* Rounded square checkbox */
+        width: 20px;
+        height: 20px;
+        border-radius: 4px;
+        border: 2px solid #94a3b8;
         background: transparent;
         position: relative;
         flex-shrink: 0;
-        margin-top: 2px;
         display: inline-flex;
         align-items: center;
         justify-content: center;
@@ -676,7 +563,6 @@
       }
 
       .switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
-      .knob { display: none; }
 
       /* placeholder area for checkmark (SVG via data URI) */
       .switch::after{
@@ -689,14 +575,9 @@
         background-size: contain;
       }
 
-      .switch:not([data-on="true"]) {
-        background: transparent;
-        border-color: rgba(255,255,255,.14);
-      }
-
       .switch[data-on="true"] {
         background: #f8fafc; /* white rounded box */
-        border-color: rgba(15,23,42,.08);
+        border-color: #f8fafc;
       }
 
       /* navy checkmark SVG when checked (percent-encoded color) */
@@ -704,85 +585,35 @@
         background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M5 13l4 4L19 7' stroke='%230f172a' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round' fill='none'/></svg>");
       }
 
-      /* Results area */
-      .divider {
-        border-color: rgba(255, 255, 255, 0.4);
-        display: flex;
-        height: 6px;
-        padding: 3px 0;
-        justify-content: center;
-        align-items: center;
-        align-self: stretch;
-      }
-      /* No selection state (matches provided design) */
-      .noSelectionCard{
-        border: 1px solid rgba(255,255,255,.10);
-        background: rgba(255,255,255,.04);
-        border-radius: 8px;
-        padding: 14px;
-        min-height: 120px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        animation: softPop var(--dur-slow) var(--ease) both;
-        box-shadow:
-          0 1px 0 rgba(255,255,255,.06) inset,
-          0 24px 60px rgba(0,0,0,.35);
-      }
-
-      .noSelectionText{
-        margin: 0;
-        text-align: center;
-        font-family: Manrope, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Inter, Arial;
-        font-size: 14px;
-        font-style: normal;
-        font-weight: 400;
-        line-height: 20px; /* 142.857% */
-        letter-spacing: 0;
-        color: rgba(255,255,255,.55);
-        max-width: 340px;
-      }
-
-      /* No selection mode: hide all data-driven UI */
-      body[data-view="no-selection"] #resultsContent{ display: none !important; }
-      body[data-view="no-selection"] .statusCard{ display: none !important; }
-      body[data-view="no-selection"] .statsGrid{ display: none !important; }
-      body[data-view="no-selection"] #secIssues{ display: none !important; }
-      body[data-view="no-selection"] #noSelectionState{ display: block !important; }
-      body[data-loading="true"] .statsGrid,
-      body[data-loading="true"] #secIssues{
-        display: none !important;
-      }
+      /* Scan summary */
       .statusCard {
-      border: 1px solid rgba(255,255,255,.10);
-      background: linear-gradient(180deg, rgba(255,255,255,.04), rgba(255,255,255,.02));
-      border-radius: 8px;
-      padding: 10px 12px; /* space/12 */
-      display: flex;
-      align-items: center;
-      gap: 12px; /* space/12 */
-      /* Not overflow:hidden: the ⓘ tooltips (Health Score, scan notes) must be able to leave the card.
-         The decorative layers round their own corners instead. Stacked above the stat cards so a
-         tooltip opening downward isn't painted under them. */
-      position: relative;
-      z-index: 3;
-      min-height: 88px;
-      box-shadow:
-        0 1px 0 rgba(255,255,255,.06) inset,
-        0 24px 60px rgba(0,0,0,.35);
+        border: 1px solid var(--border);
+        background: var(--surface);
+        border-radius: 8px;
+        padding: 10px 14px 10px 10px;
+        min-height: 62px;
+        display: flex;
+        align-items: center;
+        flex: 0 0 auto;
+        /* Not overflow:hidden: the ⓘ tooltip must be able to leave the card. The decorative layers round
+           their own corners instead. Stacked above the chips so the tooltip isn't painted under them. */
+        position: relative;
+        z-index: 5;
       }
-      .statusContent{ display: flex; align-items: center; gap: 12px; width: 100%; }
+      .statusContent{ display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; }
       .loadingContent{
         display: none;
-        flex-direction: column;
         align-items: center;
-        gap: 8px;
+        gap: 12px;
         width: 100%;
-        text-align: center;
+        min-width: 0;
       }
+      .loadingText{ flex: 1 1 auto; min-width: 0; }
       .loadingRing{
         width: 28px;
         height: 28px;
+        margin: 6px;
+        flex: 0 0 auto;
         border-radius: 999px;
         border: 3px solid rgba(255,255,255,.2);
         border-top-color: rgba(163,230,53,.95);
@@ -796,194 +627,79 @@
       }
       body[data-loading="true"] .statusContent{ display: none; }
       body[data-loading="true"] .loadingContent{ display: flex; }
-      .loadingTitle{
-        font-weight: 700;
+      .statusLeft{ flex: 1 1 auto; min-width: 0; }
+      .statusTitle,
+      .loadingTitle {
+        font-family: "Funnel Display", var(--font-sans);
         font-size: 16px;
-        color: rgba(255,255,255,.92);
+        line-height: 20px;
+        font-weight: 700;
+        color: var(--text);
+        margin: 0;
+      }
+      .statusSub,
+      .loadingSub {
+        margin: 0;
+        font-size: 12px;
+        line-height: 16px;
+        font-weight: 500;
+        color: var(--text-muted);
       }
       .loadingSub{
-        font-size: 13px;
-        color: rgba(255,255,255,.7);
-      }
-      .statusCard::after {
-        content: "";
-        position: absolute;
-        top: 0;
-        right: 0;
-        width: 220px;
-        height: 100%;
-        background: radial-gradient(120px 220px at 90% 50%, rgba(255,255,255,.06), transparent 70%);
-        border-radius: 0 8px 8px 0;
-        pointer-events: none;
-      }
-
-      .statusLeft{ 
-      display: flex;
-      width: 220px;
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 4px;
-      }
-
-      .statusSpacer{
-      flex: 1 1 auto;
-      }
-
-      .statusRight{
-        flex: 0 0 auto;
-      }
-      .statusTitle {
-        font-size: 14px;
-        font-weight: 600;
-        margin: 0;
-        letter-spacing: -0.2px;
         white-space: nowrap;
-      }
-      .statusSub {
-        font-size: 13px;
-        line-height: 1.25;
-        color: #94a3b8;
-        margin: 0;
-        font-weight: 400;
-        max-width: none;
-        word-break: normal;
-      }
-      .autofixProgress{
-        margin-top: 8px;
-        height: 8px;
-        border-radius: 999px;
-        background: rgba(148,163,184,.18);
         overflow: hidden;
-        display: none;
-      }
-      .autofixProgressBar{
-        height: 100%;
-        width: 0%;
-        background: linear-gradient(90deg, #A3E635, #22d3ee);
-        transition: width 140ms var(--ease);
-      }
-      .autofixProgressText{
-        margin-top: 8px;
-        font-size: 12px;
-        font-weight: 700;
-        color: rgba(226,232,240,.9);
-        display: none;
+        text-overflow: ellipsis;
+        font-variant-numeric: tabular-nums;
       }
 
-      @media (max-width: 420px){
-        .statusTitle{ white-space: normal; }
-        .statusSub{ font-size: 12px; }
-        .statsGrid{ gap: 6px; }
-        .statCard{ padding: 6px; }
-      }
-
-      /* Below this, two-up layouts get cramped: drop to one column and shrink the gauge. */
+      /* Below this, two-up options get cramped: drop to one column. */
       @media (max-width: 380px){
-        .healthGaugeWrap{ width: 100px; }
-        .healthGauge{ width: 100px; height: 52px; }
-        .healthGaugeChart{ width: 100px; height: 52px; }
-        .healthGaugeGrade{ font-size: 20px; }
-        .healthGaugeLabel{ font-size: 11px; }
-        .statusSub{ font-size: 12px; }
-        .statusLeft{ width: 168px; }
         .optionsGrid{ grid-template-columns: 1fr; }
-        .actions{ grid-template-columns: 1fr; }
       }
 
-      .statsGrid {
-        display: grid;
-        grid-template-columns: repeat(6, 1fr);
-        gap: 8px;
-        margin-top: 8px;
-      }
-
-      /* Grid placement to match Figma:
-         Row 1: Total (wide) + Detached (narrow)
-         Row 2: Unstyled text / Rogue fills / Rogue strokes (3 equal)
-
-         Using 6 columns:
-         - Total spans 4/6
-         - Detached spans 2/6
-         - Bottom row cards span 2/6 each
-      */
-      #filterAll{ grid-column: span 4; }
-      #filterDetached{ grid-column: span 2; }
-      #filterText{ grid-column: span 2; }
-      #filterFills{ grid-column: span 2; }
-      #filterStrokes{ grid-column: span 2; }
-
-      .statCard {
-        border: 1px solid rgba(51,65,85,.12);
-        background: rgba(51,65,85,.06);
-        border-radius: 8px;
-        padding: 8px;
-        cursor: pointer;
-        position: relative;
-        transition: border-color .12s ease, background .12s ease, transform .08s ease, box-shadow .12s ease;
-      }
-      .statCard:hover { border-color: var(--stroke-2); }
-      .statCard:active { transform: translateY(1px); }
-      .statCard[data-active="true"] {
-        border-color: rgba(255,255,255,.22);
-        background: rgba(255,255,255,.04);
-        box-shadow: 0 6px 18px rgba(0,0,0,.35), 0 0 0 1px rgba(51,65,85,.12) inset;
-      }
-
-      .statValue { font-size: 19px; line-height: 24px; font-weight: 700; margin: 0; }
-      .statLabel {
-        margin-top: 4px;
-        font-size: 12px;
-        color: #94a3b8;
+      /* Type filters: none pressed = everything shown. Types with no issues are hidden (updateFilterChips). */
+      .filterChips{
         display: flex;
-        align-items: center;
-        gap: 8px;
-        transition: color .12s ease;
+        flex-wrap: wrap;
+        gap: 6px;
       }
-      .statCard:hover .statLabel { color: #ffffff; }
-      .statCard .statValue { font-variant-numeric: tabular-nums; }
-      .statSpinner{
-        position: absolute;
-        top: 12px;
-        left: 12px;
-        width: 20px;
-        height: 20px;
+      .filterChip{
+        height: 28px;
+        padding: 0 10px 0 9px;
         border-radius: 999px;
-        border: 2px solid rgba(148,163,184,.25);
-        border-top-color: var(--spinner-color, #ffffff);
-        animation: spin 0.8s linear infinite;
-        opacity: 0;
-        pointer-events: none;
-        transition: opacity .16s ease;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--text-secondary);
+        font-family: var(--font-sans);
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        transition: border-color .12s ease, background .12s ease, color .12s ease;
       }
-      body[data-fixing="true"] .statValue{ opacity: 0; }
-      body[data-fixing="true"] .statSpinner{ opacity: 1; }
-      body[data-fixing="true"] .autofixProgress,
-      body[data-fixing="true"] .autofixProgressText{
-        display: none !important;
+      .filterChip[hidden]{ display: none; }
+      .filterChip svg{ width: 14px; height: 14px; flex-shrink: 0; color: var(--chip-color); }
+      .filterChip b{ font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+      .filterChip:hover{ border-color: var(--border-hover); background: var(--surface-raised); color: var(--text); }
+      .filterChip[aria-pressed="true"]{
+        border-color: var(--border-selected);
+        background: rgba(248,250,252,.10);
+        color: var(--text);
       }
-      .statCard::before{
-        content: "";
-        position: absolute;
-        inset: 0;
-        border-radius: 8px;
-        pointer-events: none;
-      }
-      .dot { width: 8px; height: 8px; border-radius: 999px; display: inline-block; }
 
       /* Issues list */
       .issuesBox {
-        border: 1px solid var(--stroke);
-        background: rgba(255,255,255,.02);
+        border: 1px solid var(--border);
+        background: var(--surface);
         border-radius: 8px;
         overflow: hidden;
         display: flex;
         flex-direction: column;
         position: relative;
-        margin-bottom: 20px;
-        flex: 1 1 auto;
-        min-height: calc((4 * var(--issue-row-min-h)) + var(--issues-tease-h));
-        height: auto;
-        max-height: none;
+        flex: 1 1 0px;
+        min-height: 168px;
       }
       .issuesBox[data-autofix="true"] .issuesScroll{
         filter: blur(2px);
@@ -994,7 +710,8 @@
         position: absolute;
         left: 16px;
         right: 16px;
-        bottom: 76px;
+        top: 50%;
+        transform: translateY(-50%);
         display: none;
         flex-direction: column;
         align-items: center;
@@ -1023,31 +740,7 @@
         align-items: center;
         gap: 10px;
       }
-      .autofixInlineCancel{
-        width: 100%;
-        margin-top: 6px;
-        height: 40px;
-        border-radius: 10px;
-        border: 1px solid rgba(255,255,255,.12);
-        background: rgba(255,255,255,.04);
-        color: rgba(226,232,240,.9);
-        font-family: var(--font-sans);
-        font-size: 13px;
-        font-weight: 700;
-        cursor: pointer;
-        pointer-events: auto;
-      }
-      .autofixInlineCancel:hover{
-        border-color: rgba(255,255,255,.22);
-        background: rgba(255,255,255,.06);
-      }
-      .autofixInlineCancel:active{ transform: translateY(1px); }
-      .autofixInlineCancel:disabled{
-        cursor: default;
-        opacity: .55;
-        border-color: rgba(255,255,255,.1);
-        background: rgba(255,255,255,.03);
-      }
+      .autofixInlineRow[hidden]{ display: none; }
       .autofixInlineProgress{
         flex: 1 1 auto;
         height: 8px;
@@ -1089,8 +782,8 @@
         }
       }
       .issuesScroll {
-        flex: 1 1 auto;
-        min-height: calc(4 * var(--issue-row-min-h));
+        flex: 1 1 0px;
+        min-height: 0;
         overflow-x: hidden;
       }
 
@@ -1154,8 +847,8 @@
       }
 
       .name {
-        font-size: 15px;
-        font-weight: 800;
+        font-size: 14px;
+        font-weight: 700;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -1175,8 +868,8 @@
         min-width: 0;
       }
       .rowBreadcrumb{
-        font-size: 13px;
-        color: var(--muted-2);
+        font-size: 12px;
+        color: var(--text-muted);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -1184,7 +877,7 @@
       }
       /* "ⓘ" after the status line: what the counts include and what was left out (setStats).
          The tooltip hangs from the start of the status line, not the icon (whose position moves
-         with the text), and opens downward over the stat cards. */
+         with the text), and opens downward over the chips. */
       #statusSub{ position: relative; }
       .scanInfoWrap{
         display: inline-flex;
@@ -1197,7 +890,7 @@
         top: calc(100% + 8px);
         bottom: auto;
         transform: none;
-        width: 240px;
+        width: 260px;
         white-space: pre-line;
         text-align: left;
         z-index: 20;
@@ -1275,22 +968,24 @@
         gap: 8px;
         width: 100%;
       }
+      /* Same height as .fixTrigger, which replaces it: otherwise every match that arrives moves the list */
       .fixLoading{
         display: none;
         align-items: center;
-        gap: 10px;
-        padding: 10px 12px;
-        border-radius: 10px;
-        border: 1px solid rgba(148,163,184,.22);
+        gap: 8px;
+        height: 30px;
+        padding: 0 10px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
         background: rgba(15,23,42,.35);
-        color: rgba(226,232,240,.88);
-        font-size: 13px;
-        font-weight: 600;
+        color: var(--text-secondary);
+        font-size: 12px;
+        font-weight: 500;
         width: 100%;
       }
       .fixLoading .spinner{
-        width: 16px;
-        height: 16px;
+        width: 14px;
+        height: 14px;
         border-color: rgba(148,163,184,.25);
         border-top-color: rgba(226,232,240,.95);
       }
@@ -1343,7 +1038,7 @@
       .fixTrigger{
         width: 100%;
         height: 30px;
-        border-radius: 10px;
+        border-radius: 8px;
         border: 1px solid rgba(148,163,184,.25);
         background: rgba(15,23,42,.55);
         color: rgba(255,255,255,.95);
@@ -1389,6 +1084,90 @@
         border-color: rgba(148,163,184,.45);
         box-shadow: 0 0 0 2px rgba(59,130,246,.18);
       }
+      /* Spacing, radius and effect rows: one line per value, "Gap  12 → space/300". The columns line up
+         within a row, and the box keeps its height while matching so the list doesn't move. */
+      .tokenLines{
+        display: grid;
+        grid-template-columns: 94px minmax(28px, max-content) 14px minmax(0, 1fr);
+        column-gap: 8px;
+        row-gap: 4px;
+        align-items: center;
+      }
+      .tokenLine{ display: contents; }
+      .tokenLabel{
+        font-size: 12px;
+        color: var(--text-secondary);
+        white-space: nowrap;
+      }
+      .tokenValue{
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--text-muted);
+        text-align: right;
+        white-space: nowrap;
+      }
+      .tokenArrow{ color: var(--text-muted); font-size: 12px; text-align: center; }
+      .tokenBox{
+        justify-self: start;
+        max-width: 100%;
+        height: 24px;
+        padding: 0 8px;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        border-radius: 6px;
+        border: 1px solid rgba(163,230,53,.45);
+        background: rgba(163,230,53,.12);
+        color: #d9f99d;
+        font-family: var(--font-mono);
+        font-size: 12px;
+        cursor: pointer;
+        transition: border-color .16s ease, background .16s ease;
+      }
+      .tokenBox:hover:not(:disabled){ background: rgba(163,230,53,.2); border-color: rgba(163,230,53,.7); }
+      .tokenBoxText{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .tokenBox svg{ width: 14px; height: 14px; flex-shrink: 0; display: none; }
+      /* Dashed amber = a choice, not a match: nothing is applied until one is picked */
+      .tokenBox[data-match="near"]{
+        border: 1px dashed rgba(245,158,11,.7);
+        background: rgba(245,158,11,.08);
+        color: var(--amber);
+      }
+      .tokenBox[data-match="near"]:hover{ background: rgba(245,158,11,.16); border-color: var(--amber); }
+      .tokenBox[data-match="none"],
+      .tokenBox[data-match="loading"]{
+        border: 1px dashed var(--border);
+        background: transparent;
+        color: var(--text-muted);
+      }
+      .tokenBox[data-match="none"]:hover{ background: var(--surface-raised); border-color: var(--border-hover); }
+      .tokenBox[data-match="near"] svg,
+      .tokenBox[data-match="none"] svg{ display: block; }
+      .tokenBox[data-match="loading"]{ cursor: default; gap: 6px; }
+      .tokenBox[data-match="loading"]::before{
+        content: "";
+        box-sizing: border-box;
+        width: 12px;
+        height: 12px;
+        flex-shrink: 0;
+        border-radius: 999px;
+        border: 2px solid rgba(148,163,184,.25);
+        border-top-color: rgba(226,232,240,.9);
+        animation: spin 0.8s linear infinite;
+      }
+      .tokenMenuHead{ padding: 4px 8px 8px; font-size: 12px; color: var(--text-secondary); }
+      .tokenMenuHead[data-match="near"]{ color: var(--amber); }
+      .tokenMenu .tokenKeep{
+        font-family: var(--font-sans);
+        border-color: transparent;
+        background: transparent;
+        color: var(--text-secondary);
+      }
+      .fixMenu .tokenMenuRule{ height: 1px; margin: 8px 0; background: var(--border); }
+      .tokenMenu .fixOptionText{ overflow-wrap: anywhere; }
+      .tokenMenu .tokenKeep:hover{ background: rgba(255,255,255,.08); }
+      .tokenMenu .fixOptionNote{ color: var(--text-muted); white-space: nowrap; }
+
       .fixMenu{
         position: fixed;
         left: 0;
@@ -1489,26 +1268,38 @@
         opacity: 0.45;
         cursor: not-allowed;
       }
-      .fixBtn{
+      /* Small actions share one pill (PillButton in Figma) */
+      .pillBtn,
+      .fixBtn,
+      .toolbarBtn{
         height: 28px;
-        border-radius: 10px;
-        border: 1px solid rgba(255,255,255,.12);
-        background: rgba(51,65,85,.55);
-        color: rgba(255,255,255,.95);
-        font-family: var(--font-sans);
-        font-weight: 800;
-        font-size: 12px;
-        letter-spacing: 0.3px;
-        cursor: pointer;
         padding: 0 12px;
-        transition: border-color .16s ease, background .16s ease, transform .08s ease, box-shadow .16s ease;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--surface-raised);
+        color: var(--text);
+        font-family: var(--font-sans);
+        font-weight: 600;
+        font-size: 12px;
+        white-space: nowrap;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        flex-shrink: 0;
+        transition: border-color .16s ease, background .16s ease;
       }
-      .fixBtn:hover{
-        border-color: rgba(255,255,255,.22);
-        background: rgba(51,65,85,.75);
-        box-shadow: 0 6px 16px rgba(0,0,0,.25);
+      .pillBtn:hover:not(:disabled),
+      .fixBtn:hover:not(:disabled),
+      .toolbarBtn:hover:not(:disabled){
+        border-color: var(--border-hover);
+        background: #2a3342;
       }
-      .fixBtn:active{ transform: translateY(1px); }
+      .pillBtn:active,
+      .fixBtn:active,
+      .toolbarBtn:active{ transform: translateY(1px); }
+      .pillBtn:disabled{ opacity: .6; cursor: default; }
       .fixBtn[data-state="loading"]{
         cursor: progress;
         opacity: 0.75;
@@ -1519,7 +1310,7 @@
         color: rgba(232,255,206,.95);
       }
       .fixBtn:disabled{
-        opacity: 0.55;
+        opacity: 0.6;
         cursor: not-allowed;
       }
       .fixBtnWrap{
@@ -1534,10 +1325,11 @@
       .ignoreBtn{
         width: 28px;
         height: 28px;
-        border-radius: 10px;
-        border: 1px solid rgba(255,255,255,.12);
-        background: rgba(51,65,85,.35);
-        color: rgba(255,255,255,.7);
+        padding: 0;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--surface-raised);
+        color: var(--text-muted);
         cursor: pointer;
         display: inline-flex;
         align-items: center;
@@ -1545,9 +1337,9 @@
         transition: border-color .16s ease, background .16s ease, color .16s ease;
       }
       .ignoreBtn:hover{
-        border-color: rgba(255,255,255,.22);
-        background: rgba(51,65,85,.55);
-        color: rgba(255,255,255,.95);
+        border-color: var(--border-hover);
+        background: #2a3342;
+        color: var(--text);
       }
       .ignoreBtn:active{ transform: translateY(1px); }
       .ignoreBtn svg{ width: 15px; height: 15px; }
@@ -1558,7 +1350,6 @@
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        padding: 4px 2px 8px;
         flex-wrap: wrap;
       }
       .issuesToolbarLeft{
@@ -1572,22 +1363,17 @@
         opacity: 1;
         transform: translateX(-50%) translateY(-2px);
       }
-      .toolbarBtn{
-        height: 28px;
-        padding: 0 10px;
-        border-radius: 8px;
-        border: 1px solid var(--stroke);
-        background: rgba(255,255,255,.03);
-        color: rgba(255,255,255,.85);
-        font-family: var(--font-sans);
-        font-size: 12px;
-        font-weight: 600;
-        cursor: pointer;
-        display: inline-flex;
+      .toolbarBtnWrap .tooltip{ bottom: calc(100% + 10px); }
+      .toolbarIconBtn{ width: 28px; padding: 0; }
+      .issuesToolbarRight{
+        display: flex;
         align-items: center;
-        gap: 6px;
+        gap: 8px;
+        margin-left: auto;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--text-muted);
       }
-      .toolbarBtn:hover{ border-color: var(--stroke-2); color: #fff; }
       .toolbarBtn svg{ width: 14px; height: 14px; flex-shrink: 0; }
       #sortMenu{
         position: absolute;
@@ -1595,26 +1381,27 @@
         left: 0;
         width: 140px;
       }
-      .ignoredLink{
+      .linkBtn{
         border: none;
         background: none;
-        color: var(--muted);
+        color: var(--text-secondary);
         font-family: var(--font-sans);
-        font-size: 11px;
+        font-size: 12px;
         font-weight: 600;
         cursor: pointer;
         padding: 4px 2px;
         text-decoration: underline;
         text-underline-offset: 2px;
       }
-      .ignoredLink:hover{ color: rgba(255,255,255,.9); }
+      .linkBtn[hidden]{ display: none; }
+      .linkBtn:hover{ color: var(--text); }
 
       .ignoredPanel{
         border: 1px solid var(--stroke);
         background: rgba(255,255,255,.03);
         border-radius: 8px;
         padding: 6px 8px 4px;
-        margin-bottom: 8px;
+        flex: 0 0 auto;
       }
       .ignoredPanel[hidden]{ display: none; }
       .ignoredPanelHead{
@@ -1649,6 +1436,9 @@
       .ignoredType[data-type="ROGUE_STROKE"]{ color: var(--orange); }
       .ignoredType[data-type="UNSTYLED_TEXT"]{ color: var(--cyan); }
       .ignoredType[data-type="DETACHED_INSTANCE"]{ color: var(--violet); }
+      .ignoredType[data-type="HARDCODED_SPACING"]{ color: var(--teal); }
+      .ignoredType[data-type="HARDCODED_RADIUS"]{ color: var(--pink); }
+      .ignoredType[data-type="UNSTYLED_EFFECT"]{ color: var(--blue); }
       .ignoredText{ flex: 1 1 auto; min-width: 0; }
       .ignoredName, .ignoredPath{
         display: block;
@@ -1678,10 +1468,6 @@
         display: inline-flex;
         align-items: center;
         gap: 6px;
-        color: rgba(255,255,255,.55);
-        font-family: var(--font-sans);
-        font-size: 11px;
-        font-weight: 600;
       }
       .matchingIndicator .spinner{
         width: 12px;
@@ -1690,35 +1476,7 @@
         border-top-color: rgba(226,232,240,.9);
       }
 
-      .healthLabelWrap{
-        position: relative;
-        display: inline-flex;
-        align-items: center;
-        gap: 3px;
-      }
-      .healthLabelWrap:hover .tooltip,
-      .healthLabelWrap:focus-within .tooltip{
-        opacity: 1;
-        transform: translateX(-50%) translateY(2px);
-      }
-      /* Opens downward, like the scan-notes tooltip: upward it ran off the top of the panel
-         whenever the status card was scrolled to the top. */
-      .healthLabelWrap .tooltip{
-        left: 50%;
-        top: calc(100% + 8px);
-        bottom: auto;
-        white-space: normal;
-        width: 170px;
-        text-align: left;
-        z-index: 20;
-      }
-      .healthLabelWrap .tooltip::after{
-        top: -12px;
-        bottom: auto;
-        border-top-color: transparent;
-        border-bottom-color: rgba(15,23,42,.92);
-      }
-      .healthInfoBtn{
+      .infoBtn{
         border: none;
         background: none;
         padding: 0;
@@ -1728,8 +1486,8 @@
         display: inline-flex;
         align-items: center;
       }
-      .healthInfoBtn:hover{ color: rgba(255,255,255,.8); }
-      .healthInfoBtn svg{ width: 12px; height: 12px; }
+      .infoBtn:hover{ color: rgba(255,255,255,.8); }
+      .infoBtn svg{ width: 12px; height: 12px; }
 
       .empty {
         padding: 16px 12px;
@@ -1788,7 +1546,7 @@
     </style>
   </head>
 
-  <body>
+  <body data-view="idle">
     <div class="shell">
       <div class="topGlow"></div>
       <div class="content scrollY">
@@ -1800,275 +1558,205 @@
               <span>Support</span>
             </button>
           </div>
-          <p>Scan your selection for design-system debt.</p>
+          <p class="tagline">Scan your selection for design-system debt.</p>
         </div>
 
         <div class="actions">
-          <button class="btn btnPrimary" id="scanBtn"><span class="btnLabel">Scan selection</span></button>
-            <button class="btn" id="resetBtn"><span class="btnLabel">Reset</span></button>
+          <button class="btn btnPrimary" id="scanBtn" type="button"><span class="btnLabel">Scan selection</span></button>
+          <button class="btn" id="checksBtn" type="button" aria-expanded="false" aria-controls="checksPanel"><span class="btnIcon"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 17V19H9V17H3ZM3 5V7H13V5H3ZM13 21V19H21V17H13V15H11V21H13ZM7 9V11H3V13H7V15H9V9H7ZM21 13V11H11V13H21ZM15 9H17V7H21V5H17V3H15V9Z"/></svg></span><span class="btnLabel" id="checksBtnLabel">9 checks</span></button>
+          <button class="btn btnSquare" id="resetBtn" type="button" aria-label="Reset" title="Reset"><span class="btnIcon"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.645 6.35C16.195 4.9 14.205 4 11.995 4C7.575 4 4.005 7.58 4.005 12C4.005 16.42 7.575 20 11.995 20C15.725 20 18.835 17.45 19.725 14H17.645C16.825 16.33 14.605 18 11.995 18C8.685 18 5.995 15.31 5.995 12C5.995 8.69 8.685 6 11.995 6C13.655 6 15.135 6.69 16.215 7.78L12.995 11H19.995V4L17.645 6.35Z"/></svg></span></button>
         </div>
 
-        <div class="section" id="secOptions" data-open="false">
-          <div class="sectionHeader" data-toggle="secOptions" role="button" tabindex="0" aria-expanded="false" aria-controls="secOptions">
-            <h3>Scanner Options</h3>
-            <div class="chev" aria-hidden="true"><span class="chevIcon" aria-hidden="true"></span></div>
+        <div id="noSelectionState" role="status">
+          <p class="noSelectionCard">Nothing selected. Select frames or sections, then scan.</p>
+        </div>
+
+        <section id="checksPanel" aria-labelledby="checksTitle">
+          <div class="checksHead">
+            <h2 id="checksTitle">Checks</h2>
+            <span class="checksCount" id="checksCount">9 of 9 on</span>
           </div>
-          <div class="sectionBody">
-            <div class="optionsGrid">
-              <div class="optCard">
-                <label class="switch" id="swChildren" data-on="true">
-                  <input type="checkbox" id="includeChildren" aria-label="Include children" checked />
-                  <span class="knob"></span>
-                </label>
-                <div class="optText">
-                  <div class="optLabel">Include children</div>
-                  <div class="optDesc">Recursively scan inside frames</div>
-                </div>
+          <div class="optionsGrid">
+            <div class="optCard">
+              <label class="switch" id="swDetached" data-on="true">
+                <input type="checkbox" id="detachedInstances" aria-label="Detached instances" checked />
+              </label>
+              <div class="optText">
+                <div class="optLabel">Detached instances</div>
+                <div class="optDesc">No longer linked</div>
               </div>
-
-              <div class="optCard">
-                <label class="switch" id="swDetached" data-on="true">
-                  <input type="checkbox" id="detachedInstances" aria-label="Detached instances" checked />
-                  <span class="knob"></span>
-                </label>
-                <div class="optText">
-                  <div class="optLabel">Detached instances</div>
-                  <div class="optDesc">Detect detached components</div>
-                </div>
+            </div>
+            <div class="optCard">
+              <label class="switch" id="swChildren" data-on="true">
+                <input type="checkbox" id="includeChildren" aria-label="Include children" checked />
+              </label>
+              <div class="optText">
+                <div class="optLabel">Include children</div>
+                <div class="optDesc">Scan inside frames</div>
               </div>
-
-              <div class="optCard">
-                <label class="switch" id="swText" data-on="true">
-                  <input type="checkbox" id="textWithoutStyle" aria-label="Text without style" checked />
-                  <span class="knob"></span>
-                </label>
-                <div class="optText">
-                  <div class="optLabel">Text without style</div>
-                  <div class="optDesc">Text style is missing or mixed</div>
-                </div>
+            </div>
+            <div class="optCard">
+              <label class="switch" id="swText" data-on="true">
+                <input type="checkbox" id="textWithoutStyle" aria-label="Text without style" checked />
+              </label>
+              <div class="optText">
+                <div class="optLabel">Text without style</div>
+                <div class="optDesc">Missing or mixed style</div>
               </div>
-
-              <div class="optCard">
-                <label class="switch" id="swFills" data-on="true">
-                  <input type="checkbox" id="rogueFills" aria-label="Rogue fills" checked />
-                  <span class="knob"></span>
-                </label>
-                <div class="optText">
-                  <div class="optLabel">Rogue fills</div>
-                  <div class="optDesc">Fill without paint style or variable</div>
-                </div>
+            </div>
+            <div class="optCard">
+              <label class="switch" id="swFills" data-on="true">
+                <input type="checkbox" id="rogueFills" aria-label="Rogue fills" checked />
+              </label>
+              <div class="optText">
+                <div class="optLabel">Rogue fills</div>
+                <div class="optDesc">No style or variable</div>
               </div>
-
-              <div class="optCard">
-                <label class="switch" id="swStrokes" data-on="true">
-                  <input type="checkbox" id="rogueStrokes" aria-label="Rogue strokes" checked />
-                  <span class="knob"></span>
-                </label>
-                <div class="optText">
-                  <div class="optLabel">Rogue strokes</div>
-                  <div class="optDesc">Stroke without paint style or variable</div>
-                </div>
+            </div>
+            <div class="optCard">
+              <label class="switch" id="swStrokes" data-on="true">
+                <input type="checkbox" id="rogueStrokes" aria-label="Rogue strokes" checked />
+              </label>
+              <div class="optText">
+                <div class="optLabel">Rogue strokes</div>
+                <div class="optDesc">No style or variable</div>
               </div>
-
-              <div class="optCard">
-                <label class="switch" id="swDocs" data-on="true">
-                  <input type="checkbox" id="ignoreDocLayers" aria-label="Ignore documentation layers" checked />
-                  <span class="knob"></span>
-                </label>
-                <div class="optText">
-                  <div class="optLabel">Ignore documentation layers</div>
-                  <div class="optDesc">Skip headers and notes placed on sections</div>
-                </div>
+            </div>
+            <div class="optCard">
+              <label class="switch" id="swSpacing" data-on="true">
+                <input type="checkbox" id="hardcodedSpacing" aria-label="Hardcoded spacing" checked />
+              </label>
+              <div class="optText">
+                <div class="optLabel">Hardcoded spacing</div>
+                <div class="optDesc">Gap and padding</div>
+              </div>
+            </div>
+            <div class="optCard">
+              <label class="switch" id="swRadius" data-on="true">
+                <input type="checkbox" id="hardcodedRadius" aria-label="Hardcoded radius" checked />
+              </label>
+              <div class="optText">
+                <div class="optLabel">Hardcoded radius</div>
+                <div class="optDesc">Rounded corners</div>
+              </div>
+            </div>
+            <div class="optCard">
+              <label class="switch" id="swEffects" data-on="true">
+                <input type="checkbox" id="unstyledEffects" aria-label="Effects without style" checked />
+              </label>
+              <div class="optText">
+                <div class="optLabel">Effects without style</div>
+                <div class="optDesc">Shadows and blurs</div>
+              </div>
+            </div>
+            <div class="optCard">
+              <label class="switch" id="swDocs" data-on="true">
+                <input type="checkbox" id="ignoreDocLayers" aria-label="Ignore doc layers" checked />
+              </label>
+              <div class="optText">
+                <div class="optLabel">Ignore doc layers</div>
+                <div class="optDesc">Skip headers and notes</div>
               </div>
             </div>
           </div>
-        </div>
+          <p class="checksHint" id="checksHint">Select frames or sections, then Scan selection.</p>
+        </section>
 
-        <div id="results" style="display:none;">
-
-
-        <!-- No selection state -->
-        <div id="noSelectionState" style="display:none;">
-          <div class="noSelectionCard">
-            <p class="noSelectionText">Choose a frame, layer, or element to view related issues.</p>
-          </div>
-        </div>
-
-        <!-- Results content -->
-        <div id="resultsContent">
-
-        <div class="statusCard">
+        <div id="results">
+          <div class="statusCard">
             <div class="statusContent">
-              <div class="statusLeft">
-                <p class="statusTitle" id="statusTitle" role="status">Scan status: completed</p>
-                <p class="statusSub" id="statusSub"><span id="statusSubText">Found 0 issues in scan.</span><span class="scanInfoWrap" id="scanInfoWrap" hidden><button class="healthInfoBtn" id="scanInfoBtn" type="button" aria-label="What these counts include" aria-describedby="scanNotes"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.2v4M8 5.2v.01" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button><span class="tooltip" id="scanNotes" role="tooltip"></span></span></p>
-                <p class="celebrateMsg" id="celebrateMsg" style="display:none;">You’re all set — nothing to fix. ✨</p>
-                <div class="autofixProgress" id="autofixProgress">
-                  <div class="autofixProgressBar" id="autofixProgressBar"></div>
-                </div>
-                <div class="autofixProgressText" id="autofixProgressText"></div>
+              <div class="healthRing" id="healthRing" aria-hidden="true">
+                <svg viewBox="0 0 40 40"><circle data-role="track" cx="20" cy="20" r="18"/><circle data-role="active" cx="20" cy="20" r="18" pathLength="100" stroke-dasharray="0 100"/></svg>
+                <span class="healthRingValue" id="healthValue">—</span>
               </div>
-
-              <div class="statusSpacer" aria-hidden="true"></div>
-
-              <div class="statusRight">
-                <div class="healthGaugeWrap" title="Health score">
-                  <div
-                    class="healthGauge"
-                    data-gauge
-                    data-size="md"
-                    data-scheme="byScore"
-                    data-show-label="true"
-                    data-show-grade="true"
-                  >
-                    <div class="healthGaugeChart">
-                      <svg viewBox="0 0 110 60" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
-                      <defs>
-                        <linearGradient data-role="activeGradient" id="systemic-gauge-gradient" x1="0" y1="0" x2="1" y2="0">
-                          <stop data-role="gradStopA" offset="0%" stop-color="#A3E635"/>
-                          <stop data-role="gradStopB" offset="100%" stop-color="#65A30D"/>
-                        </linearGradient>
-                        <mask data-role="maskDef" id="systemic-gauge-mask">
-                          <path data-role="mask" d="M 55 55 L -5 55 A 60 60 0 0 1 -5 55 Z" fill="white" />
-                        </mask>
-                      </defs>
-
-                      <!-- Track -->
-                      <path
-                        data-role="track"
-                        d="M106 55C108.209 55 110.015 53.2068 109.855 51.0035C109.428 45.1489 108.066 39.3915 105.813 33.9524C103.049 27.2795 98.9981 21.2163 93.8909 16.1091C88.7836 11.0019 82.7205 6.95063 76.0476 4.18663C69.3747 1.42262 62.2227 -3.15714e-07 55 0C47.7773 3.15714e-07 40.6253 1.42262 33.9524 4.18663C27.2795 6.95064 21.2163 11.0019 16.1091 16.1091C11.0019 21.2164 6.95063 27.2795 4.18662 33.9524C1.93367 39.3915 0.571929 45.1489 0.145389 51.0035C-0.0151345 53.2068 1.79086 55 4 55L12.5 55C14.7091 55 16.4785 53.2044 16.7076 51.0072C17.0919 47.3214 18.0072 43.7033 19.4306 40.2667C21.3654 35.5957 24.2013 31.3514 27.7764 27.7764C31.3514 24.2013 35.5957 21.3654 40.2667 19.4306C44.9377 17.4958 49.9441 16.5 55 16.5C60.0559 16.5 65.0623 17.4958 69.7333 19.4306C74.4043 21.3654 78.6486 24.2013 82.2236 27.7764C85.7987 31.3514 88.6346 35.5957 90.5694 40.2667C91.9928 43.7033 92.9081 47.3214 93.2924 51.0072C93.5215 53.2044 95.2909 55 97.5 55H106Z"
-                        fill="#334155"
-                        opacity="0.30"
-                      />
-
-                      <!-- Active (masked) -->
-                      <path
-                        data-role="active"
-                        d="M106 55C108.209 55 110.015 53.2068 109.855 51.0035C109.428 45.1489 108.066 39.3915 105.813 33.9524C103.049 27.2795 98.9981 21.2163 93.8909 16.1091C88.7836 11.0019 82.7205 6.95063 76.0476 4.18663C69.3747 1.42262 62.2227 -3.15714e-07 55 0C47.7773 3.15714e-07 40.6253 1.42262 33.9524 4.18663C27.2795 6.95064 21.2163 11.0019 16.1091 16.1091C11.0019 21.2164 6.95063 27.2795 4.18662 33.9524C1.93367 39.3915 0.571929 45.1489 0.145389 51.0035C-0.0151345 53.2068 1.79086 55 4 55L12.5 55C14.7091 55 16.4785 53.2044 16.7076 51.0072C17.0919 47.3214 18.0072 43.7033 19.4306 40.2667C21.3654 35.5957 24.2013 31.3514 27.7764 27.7764C31.3514 24.2013 35.5957 21.3654 40.2667 19.4306C44.9377 17.4958 49.9441 16.5 55 16.5C60.0559 16.5 65.0623 17.4958 69.7333 19.4306C74.4043 21.3654 78.6486 24.2013 82.2236 27.7764C85.7987 31.3514 88.6346 35.5957 90.5694 40.2667C91.9928 43.7033 92.9081 47.3214 93.2924 51.0072C93.5215 53.2044 95.2909 55 97.5 55H106Z"
-                        fill="#f59e0b"
-                        mask=""
-                      />
-                      </svg>
-
-                      <div class="healthGaugeGrade" data-role="grade">—</div>
-                    </div>
-
-                    <div class="healthLabelWrap" id="healthLabelWrap">
-                      <div class="healthGaugeLabel" data-role="label">Health Score</div>
-                      <button class="healthInfoBtn" id="healthInfoBtn" type="button" tabindex="0" aria-label="How Health Score is calculated">
-                        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.2v4M8 5.2v.01" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-                      </button>
-                      <div class="tooltip">(audited elements − elements with issues) ÷ audited elements</div>
-                    </div>
-                  </div>
-                </div>
+              <div class="statusLeft">
+                <p class="statusTitle" id="statusTitle" role="status"></p>
+                <p class="statusSub" id="statusSub"><span id="statusSubText"></span><span class="scanInfoWrap" id="scanInfoWrap"><button class="infoBtn" id="scanInfoBtn" type="button" aria-label="What these numbers include" aria-describedby="scanNotes"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.2v4M8 5.2v.01" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button><span class="tooltip" id="scanNotes" role="tooltip"></span></span></p>
+                <p class="celebrateMsg" id="celebrateMsg" style="display:none;">You’re all set — nothing to fix. ✨</p>
               </div>
               <div class="confettiWrap" id="confetti" style="display:none;"></div>
             </div>
 
             <div class="loadingContent" id="statusLoading">
               <span class="loadingRing" aria-hidden="true"></span>
-              <div class="loadingTitle">Scan status:</div>
-              <div class="loadingSub">Finding issues and matching variables/styles…</div>
-              <button class="autofixInlineCancel" id="scanCancelBtn" type="button">Cancel Scan</button>
+              <div class="loadingText">
+                <div class="loadingTitle">Scanning…</div>
+                <div class="loadingSub" id="loadingSub"></div>
+              </div>
+              <button class="pillBtn" id="scanCancelBtn" type="button">Cancel scan</button>
             </div>
           </div>
 
-          <div class="statsGrid">
-            <div class="statCard" id="filterAll" data-active="true" role="button" tabindex="0" aria-pressed="true">
-              <span class="statSpinner" style="--spinner-color:#ffffff"></span>
-              <p class="statValue" id="statTotal">0</p>
-              <div class="statLabel"><span class="dot" style="background:#ffffff"></span>Total issues found</div>
+          <div id="secIssues">
+            <div class="filterChips" role="group" aria-label="Filter by type">
+              <button class="filterChip" id="filterDetached" type="button" aria-pressed="false" style="--chip-color:var(--violet)" hidden><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15.625 12.7746L13.85 10.9996H15C15.2833 10.9996 15.5208 11.0954 15.7125 11.2871C15.9041 11.4788 16 11.7163 16 11.9996C16 12.1663 15.9666 12.3163 15.9 12.4496C15.8333 12.5829 15.7416 12.6913 15.625 12.7746ZM20.5 21.8996C20.3166 22.0829 20.0833 22.1746 19.8 22.1746C19.5166 22.1746 19.2833 22.0829 19.1 21.8996L2.09995 4.89961C1.91662 4.71628 1.82495 4.48294 1.82495 4.19961C1.82495 3.91628 1.91662 3.68294 2.09995 3.49961C2.28328 3.31628 2.51662 3.22461 2.79995 3.22461C3.08328 3.22461 3.31662 3.31628 3.49995 3.49961L20.5 20.4996C20.6833 20.6829 20.775 20.9163 20.775 21.1996C20.775 21.4829 20.6833 21.7163 20.5 21.8996ZM6.99995 16.9996C5.61662 16.9996 4.43745 16.5121 3.46245 15.5371C2.48745 14.5621 1.99995 13.3829 1.99995 11.9996C1.99995 10.8496 2.34995 9.82461 3.04995 8.92461C3.74995 8.02461 4.64995 7.43294 5.74995 7.14961L7.59995 8.99961H6.99995C6.16662 8.99961 5.45828 9.29128 4.87495 9.87461C4.29162 10.4579 3.99995 11.1663 3.99995 11.9996C3.99995 12.8329 4.29162 13.5413 4.87495 14.1246C5.45828 14.7079 6.16662 14.9996 6.99995 14.9996H9.99995C10.2833 14.9996 10.5208 15.0954 10.7125 15.2871C10.9041 15.4788 11 15.7163 11 15.9996C11 16.2829 10.9041 16.5204 10.7125 16.7121C10.5208 16.9038 10.2833 16.9996 9.99995 16.9996H6.99995ZM8.99995 12.9996C8.71662 12.9996 8.47912 12.9038 8.28745 12.7121C8.09579 12.5204 7.99995 12.2829 7.99995 11.9996C7.99995 11.7163 8.09579 11.4788 8.28745 11.2871C8.47912 11.0954 8.71662 10.9996 8.99995 10.9996H9.62495L11.6 12.9996H8.99995ZM18.5 15.7996C18.35 15.5663 18.2958 15.3163 18.3375 15.0496C18.3791 14.7829 18.5166 14.5746 18.75 14.4246C19.1333 14.1413 19.4375 13.7913 19.6625 13.3746C19.8875 12.9579 20 12.4996 20 11.9996C20 11.1663 19.7083 10.4579 19.125 9.87461C18.5416 9.29128 17.8333 8.99961 17 8.99961H14C13.7166 8.99961 13.4791 8.90378 13.2875 8.71211C13.0958 8.52044 13 8.28294 13 7.99961C13 7.71628 13.0958 7.47878 13.2875 7.28711C13.4791 7.09544 13.7166 6.99961 14 6.99961H17C18.3833 6.99961 19.5625 7.48711 20.5375 8.46211C21.5125 9.43711 22 10.6163 22 11.9996C22 12.8163 21.8125 13.5788 21.4375 14.2871C21.0625 14.9954 20.5416 15.5829 19.875 16.0496C19.6416 16.1996 19.3916 16.2538 19.125 16.2121C18.8583 16.1704 18.65 16.0329 18.5 15.7996Z"/></svg>Detached <b id="statDetached">0</b></button>
+              <button class="filterChip" id="filterText" type="button" aria-pressed="false" style="--chip-color:var(--cyan)" hidden><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M14 7H10.5C10.0833 7 9.72917 6.85417 9.4375 6.5625C9.14583 6.27083 9 5.91667 9 5.5C9 5.08333 9.14583 4.72917 9.4375 4.4375C9.72917 4.14583 10.0833 4 10.5 4H20.5C20.9167 4 21.2708 4.14583 21.5625 4.4375C21.8542 4.72917 22 5.08333 22 5.5C22 5.91667 21.8542 6.27083 21.5625 6.5625C21.2708 6.85417 20.9167 7 20.5 7H17V18.5C17 18.9167 16.8542 19.2708 16.5625 19.5625C16.2708 19.8542 15.9167 20 15.5 20C15.0833 20 14.7292 19.8542 14.4375 19.5625C14.1458 19.2708 14 18.9167 14 18.5V7ZM5 12H3.5C3.08333 12 2.72917 11.8542 2.4375 11.5625C2.14583 11.2708 2 10.9167 2 10.5C2 10.0833 2.14583 9.72917 2.4375 9.4375C2.72917 9.14583 3.08333 9 3.5 9H9.5C9.91667 9 10.2708 9.14583 10.5625 9.4375C10.8542 9.72917 11 10.0833 11 10.5C11 10.9167 10.8542 11.2708 10.5625 11.5625C10.2708 11.8542 9.91667 12 9.5 12H8V18.5C8 18.9167 7.85417 19.2708 7.5625 19.5625C7.27083 19.8542 6.91667 20 6.5 20C6.08333 20 5.72917 19.8542 5.4375 19.5625C5.14583 19.2708 5 18.9167 5 18.5V12Z"/></svg>Text <b id="statText">0</b></button>
+              <button class="filterChip" id="filterFills" type="button" aria-pressed="false" style="--chip-color:var(--red)" hidden><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8.65 20.4996L2.5 14.3496C2.33333 14.1829 2.20833 13.9996 2.125 13.7996C2.04167 13.5996 2 13.3913 2 13.1746C2 12.9579 2.04167 12.7496 2.125 12.5496C2.20833 12.3496 2.33333 12.1663 2.5 11.9996L8.25 6.27461L6.375 4.39961C6.15833 4.18294 6.04583 3.92461 6.0375 3.62461C6.02917 3.32461 6.13333 3.05794 6.35 2.82461C6.56667 2.59128 6.83333 2.47461 7.15 2.47461C7.46667 2.47461 7.74167 2.59128 7.975 2.82461L17.15 11.9996C17.3167 12.1663 17.4375 12.3496 17.5125 12.5496C17.5875 12.7496 17.625 12.9579 17.625 13.1746C17.625 13.3913 17.5875 13.5996 17.5125 13.7996C17.4375 13.9996 17.3167 14.1829 17.15 14.3496L11 20.4996C10.8333 20.6663 10.65 20.7913 10.45 20.8746C10.25 20.9579 10.0417 20.9996 9.825 20.9996C9.60833 20.9996 9.4 20.9579 9.2 20.8746C9 20.7913 8.81667 20.6663 8.65 20.4996ZM9.825 7.84961L4.475 13.1996H15.175L9.825 7.84961ZM19.8 20.9996C19.2 20.9996 18.6917 20.7871 18.275 20.3621C17.8583 19.9371 17.65 19.4163 17.65 18.7996C17.65 18.3496 17.7625 17.9246 17.9875 17.5246C18.2125 17.1246 18.4667 16.7329 18.75 16.3496L19.225 15.7496C19.375 15.5663 19.5708 15.4704 19.8125 15.4621C20.0542 15.4538 20.25 15.5413 20.4 15.7246L20.9 16.3496C21.1667 16.7329 21.4167 17.1246 21.65 17.5246C21.8833 17.9246 22 18.3496 22 18.7996C22 19.4163 21.7833 19.9371 21.35 20.3621C20.9167 20.7871 20.4 20.9996 19.8 20.9996Z"/></svg>Fills <b id="statFills">0</b></button>
+              <button class="filterChip" id="filterStrokes" type="button" aria-pressed="false" style="--chip-color:var(--orange)" hidden><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 24C3.45 24 2.97917 23.8042 2.5875 23.4125C2.19583 23.0208 2 22.55 2 22C2 21.45 2.19583 20.9792 2.5875 20.5875C2.97917 20.1958 3.45 20 4 20H20C20.55 20 21.0208 20.1958 21.4125 20.5875C21.8042 20.9792 22 21.45 22 22C22 22.55 21.8042 23.0208 21.4125 23.4125C21.0208 23.8042 20.55 24 20 24H4ZM6 16H7.4L15.2 8.225L13.775 6.8L6 14.6V16ZM4 17V14.175C4 14.0417 4.025 13.9125 4.075 13.7875C4.125 13.6625 4.2 13.55 4.3 13.45L15.2 2.575C15.3833 2.39167 15.5958 2.25 15.8375 2.15C16.0792 2.05 16.3333 2 16.6 2C16.8667 2 17.125 2.05 17.375 2.15C17.625 2.25 17.85 2.4 18.05 2.6L19.425 4C19.625 4.18333 19.7708 4.4 19.8625 4.65C19.9542 4.9 20 5.15833 20 5.425C20 5.675 19.9542 5.92083 19.8625 6.1625C19.7708 6.40417 19.625 6.625 19.425 6.825L8.55 17.7C8.45 17.8 8.3375 17.875 8.2125 17.925C8.0875 17.975 7.95833 18 7.825 18H5C4.71667 18 4.47917 17.9042 4.2875 17.7125C4.09583 17.5208 4 17.2833 4 17Z"/></svg>Strokes <b id="statStrokes">0</b></button>
+              <button class="filterChip" id="filterSpacing" type="button" aria-pressed="false" style="--chip-color:var(--teal)" hidden><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5L3 19C3 20.1 3.9 21 5 21L19 21C20.1 21 21 20.1 21 19L21 5C21 3.9 20.1 3 19 3L5 3C3.9 3 3 3.9 3 5ZM19 19L5 19L5 5L19 5L19 19ZM11 7L13 7L13 9L11 9L11 7ZM7 7L9 7L9 9L7 9L7 7ZM15 7L17 7L17 9L15 9L15 7Z"/></svg>Spacing <b id="statSpacing">0</b></button>
+              <button class="filterChip" id="filterRadius" type="button" aria-pressed="false" style="--chip-color:var(--pink)" hidden><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 19L21 19L21 21L19 21L19 19ZM19 17L21 17L21 15L19 15L19 17ZM3 13L5 13L5 11L3 11L3 13ZM3 17L5 17L5 15L3 15L3 17ZM3 9L5 9L5 7L3 7L3 9ZM3 5L5 5L5 3L3 3L3 5ZM7 5L9 5L9 3L7 3L7 5ZM15 21L17 21L17 19L15 19L15 21ZM11 21L13 21L13 19L11 19L11 21ZM15 21L17 21L17 19L15 19L15 21ZM7 21L9 21L9 19L7 19L7 21ZM3 21L5 21L5 19L3 19L3 21ZM21 8C21 5.24 18.76 3 16 3L11 3L11 5L16 5C17.65 5 19 6.35 19 8L19 13L21 13L21 8Z"/></svg>Radius <b id="statRadius">0</b></button>
+              <button class="filterChip" id="filterEffects" type="button" aria-pressed="false" style="--chip-color:var(--blue)" hidden><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 13C5.45 13 5 13.45 5 14C5 14.55 5.45 15 6 15C6.55 15 7 14.55 7 14C7 13.45 6.55 13 6 13ZM6 17C5.45 17 5 17.45 5 18C5 18.55 5.45 19 6 19C6.55 19 7 18.55 7 18C7 17.45 6.55 17 6 17ZM6 9C5.45 9 5 9.45 5 10C5 10.55 5.45 11 6 11C6.55 11 7 10.55 7 10C7 9.45 6.55 9 6 9ZM3 9.5C2.72 9.5 2.5 9.72 2.5 10C2.5 10.28 2.72 10.5 3 10.5C3.28 10.5 3.5 10.28 3.5 10C3.5 9.72 3.28 9.5 3 9.5ZM6 5C5.45 5 5 5.45 5 6C5 6.55 5.45 7 6 7C6.55 7 7 6.55 7 6C7 5.45 6.55 5 6 5ZM21 10.5C21.28 10.5 21.5 10.28 21.5 10C21.5 9.72 21.28 9.5 21 9.5C20.72 9.5 20.5 9.72 20.5 10C20.5 10.28 20.72 10.5 21 10.5ZM14 7C14.55 7 15 6.55 15 6C15 5.45 14.55 5 14 5C13.45 5 13 5.45 13 6C13 6.55 13.45 7 14 7ZM14 3.5C14.28 3.5 14.5 3.28 14.5 3C14.5 2.72 14.28 2.5 14 2.5C13.72 2.5 13.5 2.72 13.5 3C13.5 3.28 13.72 3.5 14 3.5ZM3 13.5C2.72 13.5 2.5 13.72 2.5 14C2.5 14.28 2.72 14.5 3 14.5C3.28 14.5 3.5 14.28 3.5 14C3.5 13.72 3.28 13.5 3 13.5ZM10 20.5C9.72 20.5 9.5 20.72 9.5 21C9.5 21.28 9.72 21.5 10 21.5C10.28 21.5 10.5 21.28 10.5 21C10.5 20.72 10.28 20.5 10 20.5ZM10 3.5C10.28 3.5 10.5 3.28 10.5 3C10.5 2.72 10.28 2.5 10 2.5C9.72 2.5 9.5 2.72 9.5 3C9.5 3.28 9.72 3.5 10 3.5ZM10 7C10.55 7 11 6.55 11 6C11 5.45 10.55 5 10 5C9.45 5 9 5.45 9 6C9 6.55 9.45 7 10 7ZM10 12.5C9.17 12.5 8.5 13.17 8.5 14C8.5 14.83 9.17 15.5 10 15.5C10.83 15.5 11.5 14.83 11.5 14C11.5 13.17 10.83 12.5 10 12.5ZM18 13C17.45 13 17 13.45 17 14C17 14.55 17.45 15 18 15C18.55 15 19 14.55 19 14C19 13.45 18.55 13 18 13ZM18 17C17.45 17 17 17.45 17 18C17 18.55 17.45 19 18 19C18.55 19 19 18.55 19 18C19 17.45 18.55 17 18 17ZM18 9C17.45 9 17 9.45 17 10C17 10.55 17.45 11 18 11C18.55 11 19 10.55 19 10C19 9.45 18.55 9 18 9ZM18 5C17.45 5 17 5.45 17 6C17 6.55 17.45 7 18 7C18.55 7 19 6.55 19 6C19 5.45 18.55 5 18 5ZM21 13.5C20.72 13.5 20.5 13.72 20.5 14C20.5 14.28 20.72 14.5 21 14.5C21.28 14.5 21.5 14.28 21.5 14C21.5 13.72 21.28 13.5 21 13.5ZM14 17C13.45 17 13 17.45 13 18C13 18.55 13.45 19 14 19C14.55 19 15 18.55 15 18C15 17.45 14.55 17 14 17ZM14 20.5C13.72 20.5 13.5 20.72 13.5 21C13.5 21.28 13.72 21.5 14 21.5C14.28 21.5 14.5 21.28 14.5 21C14.5 20.72 14.28 20.5 14 20.5ZM10 8.5C9.17 8.5 8.5 9.17 8.5 10C8.5 10.83 9.17 11.5 10 11.5C10.83 11.5 11.5 10.83 11.5 10C11.5 9.17 10.83 8.5 10 8.5ZM10 17C9.45 17 9 17.45 9 18C9 18.55 9.45 19 10 19C10.55 19 11 18.55 11 18C11 17.45 10.55 17 10 17ZM14 12.5C13.17 12.5 12.5 13.17 12.5 14C12.5 14.83 13.17 15.5 14 15.5C14.83 15.5 15.5 14.83 15.5 14C15.5 13.17 14.83 12.5 14 12.5ZM14 8.5C13.17 8.5 12.5 9.17 12.5 10C12.5 10.83 13.17 11.5 14 11.5C14.83 11.5 15.5 10.83 15.5 10C15.5 9.17 14.83 8.5 14 8.5Z"/></svg>Effects <b id="statEffects">0</b></button>
             </div>
-            <div class="statCard" id="filterDetached" data-active="false" role="button" tabindex="0" aria-pressed="false">
-              <span class="statSpinner" style="--spinner-color:var(--violet)"></span>
-              <p class="statValue" id="statDetached">0</p>
-              <div class="statLabel"><span class="dot" style="background:var(--violet)"></span>Detached</div>
-            </div>
-            <div class="statCard" id="filterText" data-active="false" role="button" tabindex="0" aria-pressed="false">
-              <span class="statSpinner" style="--spinner-color:var(--cyan)"></span>
-              <p class="statValue" id="statText">0</p>
-              <div class="statLabel"><span class="dot" style="background:var(--cyan)"></span>Text</div>
-            </div>
-            <div class="statCard" id="filterFills" data-active="false" role="button" tabindex="0" aria-pressed="false">
-              <span class="statSpinner" style="--spinner-color:var(--red)"></span>
-              <p class="statValue" id="statFills">0</p>
-              <div class="statLabel"><span class="dot" style="background:var(--red)"></span>Fills</div>
-            </div>
-            <div class="statCard" id="filterStrokes" data-active="false" role="button" tabindex="0" aria-pressed="false">
-              <span class="statSpinner" style="--spinner-color:var(--orange)"></span>
-              <p class="statValue" id="statStrokes">0</p>
-              <div class="statLabel"><span class="dot" style="background:var(--orange)"></span>Strokes</div>
-            </div>
-          </div>
 
-          <div class="divider" id="issuesDivider" style="margin-top:14px;"></div>
-
-          <div class="section" id="secIssues" data-open="true">
-            <div class="sectionHeader" data-toggle="secIssues" role="button" tabindex="0" aria-expanded="true" aria-controls="secIssues">
-              <h3>Issues found</h3>
-              <div class="chev" aria-hidden="true"><span class="chevIcon" aria-hidden="true"></span></div>
+            <div class="issuesToolbar" id="issuesToolbar">
+              <div class="issuesToolbarLeft">
+                <div class="toolbarBtnWrap" id="sortBtnWrap">
+                  <button class="toolbarBtn" id="sortBtn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Sort issues">
+                    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7 4v16M7 4l-3 3M7 4l3 3M17 20V4M17 20l-3-3M17 20l3-3" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <span id="sortBtnLabel">Sort</span>
+                  </button>
+                  <div class="tooltip">Sort issues</div>
+                  <div class="fixMenu toolbarMenu" id="sortMenu" role="listbox" aria-label="Sort issues">
+                    <div class="fixOption" role="option" tabindex="0" data-sort="scan" data-selected="true">Scan order</div>
+                    <div class="fixOption" role="option" tabindex="0" data-sort="type">By type</div>
+                    <div class="fixOption" role="option" tabindex="0" data-sort="name">By name</div>
+                  </div>
+                </div>
+                <div class="toolbarBtnWrap" id="selectAllWrap">
+                  <button class="toolbarBtn toolbarIconBtn" id="selectAllBtn" type="button" aria-label="Select all shown on canvas">
+                    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3" stroke="currentColor" stroke-width="2"/><path d="M8 12l3 3 5-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                  <div class="tooltip">Select all shown on canvas</div>
+                </div>
+                <div class="toolbarBtnWrap" id="exportBtnWrap">
+                  <button class="toolbarBtn toolbarIconBtn" id="exportBtn" type="button" aria-label="Export scan as CSV">
+                    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                  <div class="tooltip">Export scan as CSV</div>
+                </div>
+              </div>
+              <div class="issuesToolbarRight">
+                <div class="matchingIndicator" id="matchingIndicator" role="status" style="display:none;">
+                  <span class="spinner" aria-hidden="true"></span>
+                  <span id="matchingIndicatorText">Matching…</span>
+                </div>
+                <span id="shownCount"></span>
+                <button class="linkBtn" id="filterAll" type="button" hidden>Show all</button>
+                <button class="linkBtn" id="ignoredLink" type="button" style="display:none;" aria-expanded="false" aria-controls="ignoredPanel"></button>
+              </div>
             </div>
-            <div class="sectionBody">
-              <div class="issuesToolbar" id="issuesToolbar">
-                <div class="issuesToolbarLeft">
-                  <div class="toolbarBtnWrap" id="sortBtnWrap">
-                    <button class="toolbarBtn" id="sortBtn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Sort issues">
-                      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7 4v16M7 4l-3 3M7 4l3 3M17 20V4M17 20l-3-3M17 20l3-3" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                      <span id="sortBtnLabel">Sort</span>
-                    </button>
-                    <div class="tooltip">Sort issues</div>
-                    <div class="fixMenu toolbarMenu" id="sortMenu" role="listbox" aria-label="Sort issues">
-                      <div class="fixOption" role="option" tabindex="0" data-sort="scan" data-selected="true">Scan order</div>
-                      <div class="fixOption" role="option" tabindex="0" data-sort="type">By type</div>
-                      <div class="fixOption" role="option" tabindex="0" data-sort="name">By name</div>
-                    </div>
-                  </div>
-                  <div class="toolbarBtnWrap">
-                    <button class="toolbarBtn" id="selectAllBtn" type="button" aria-label="Select all shown on canvas">
-                      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3" stroke="currentColor" stroke-width="2"/><path d="M8 12l3 3 5-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                    </button>
-                    <div class="tooltip">Select all shown on canvas</div>
-                  </div>
-                  <div class="toolbarBtnWrap" id="exportBtnWrap">
-                    <button class="toolbarBtn" id="exportBtn" type="button" aria-label="Export scan as CSV">
-                      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                    </button>
-                    <div class="tooltip">Export scan as CSV</div>
-                  </div>
-                  <div class="matchingIndicator" id="matchingIndicator" role="status" style="display:none;">
-                    <span class="spinner" aria-hidden="true"></span>
-                    <span id="matchingIndicatorText">Matching…</span>
-                  </div>
-                </div>
-                <button class="ignoredLink" id="ignoredLink" type="button" style="display:none;" aria-expanded="false" aria-controls="ignoredPanel"></button>
+            <div class="ignoredPanel" id="ignoredPanel" role="region" aria-label="Ignored issues" hidden>
+              <div class="ignoredPanelHead">
+                <span>Ignored issues</span>
+                <button class="ignoredRestoreAll" id="ignoredRestoreAll" type="button">Restore all</button>
               </div>
-              <div class="ignoredPanel" id="ignoredPanel" role="region" aria-label="Ignored issues" hidden>
-                <div class="ignoredPanelHead">
-                  <span>Ignored issues</span>
-                  <button class="ignoredRestoreAll" id="ignoredRestoreAll" type="button">Restore all</button>
-                </div>
-                <div class="ignoredList" id="ignoredList"></div>
-              </div>
-              <div class="issuesBox" id="issuesBox">
-                <div class="issuesScroll scrollY" id="list" role="list">
-                  <div class="empty">Run a scan to see issues here.</div>
-                </div>
-                <div class="autofixInline" id="autofixInline">
-                  <div class="autofixInlineText" id="autofixInlineText" role="status">Auditing for high-confidence fixes...</div>
+              <div class="ignoredList" id="ignoredList"></div>
+            </div>
+            <div class="issuesBox" id="issuesBox">
+              <div class="issuesScroll scrollY" id="list" role="list"></div>
+              <div class="autofixInline" id="autofixInline">
+                <div class="autofixInlineText" id="autofixInlineText" role="status"></div>
                 <div class="autofixInlineRow">
                   <div class="autofixInlineProgress" id="autofixInlineProgress" role="progressbar" aria-label="Auto-fix progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
                     <div class="autofixInlineBar" id="autofixInlineBar"></div>
                   </div>
                   <div class="autofixInlinePercent" id="autofixInlinePercent">0%</div>
                 </div>
-                <button class="autofixInlineCancel" id="autofixInlineCancel" type="button">Cancel Auto-fix</button>
-              </div>
-                <div class="autofixAll">
-                  <button class="btn btnPrimary autofixAllBtn" type="button" id="autofixAllBtn"><span class="btnIcon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L14.2 9.8L22 12L14.2 14.2L12 22L9.8 14.2L2 12L9.8 9.8Z"/></svg></span><span class="btnLabel">Auto-fix all issues</span></button>
-                </div>
+                <button class="pillBtn" id="autofixInlineCancel" type="button">Cancel Auto-fix</button>
               </div>
             </div>
+            <div class="autofixAll">
+              <button class="btn btnPrimary autofixAllBtn" type="button" id="autofixAllBtn"><span class="btnIcon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.15 13.0501L14 16.5001C13.8166 16.7834 13.5625 16.9001 13.2375 16.8501C12.9125 16.8001 12.7083 16.6084 12.625 16.2751L11.925 13.4751L5.09995 20.3001C4.91662 20.4834 4.68745 20.5792 4.41245 20.5876C4.13745 20.5959 3.89995 20.5001 3.69995 20.3001C3.51662 20.1167 3.42495 19.8834 3.42495 19.6001C3.42495 19.3167 3.51662 19.0834 3.69995 18.9001L10.525 12.0501L7.72495 11.3501C7.39162 11.2667 7.19995 11.0626 7.14995 10.7376C7.09995 10.4126 7.21662 10.1584 7.49995 9.97505L10.95 7.85005L10.65 3.77505C10.6166 3.44172 10.75 3.20005 11.05 3.05005C11.35 2.90005 11.625 2.93339 11.875 3.15005L15 5.77505L18.775 4.25005C19.0916 4.11672 19.3666 4.16672 19.6 4.40005C19.8333 4.63339 19.8833 4.90839 19.75 5.22505L18.225 9.00005L20.85 12.1001C21.0666 12.3501 21.1 12.6251 20.95 12.9251C20.8 13.2251 20.5583 13.3584 20.225 13.3251L16.15 13.0501ZM3.34995 6.35005C3.24995 6.25005 3.19995 6.13339 3.19995 6.00005C3.19995 5.86672 3.24995 5.75005 3.34995 5.65005L4.64995 4.35005C4.74995 4.25005 4.86662 4.20005 4.99995 4.20005C5.13328 4.20005 5.24995 4.25005 5.34995 4.35005L6.64995 5.65005C6.74995 5.75005 6.79995 5.86672 6.79995 6.00005C6.79995 6.13339 6.74995 6.25005 6.64995 6.35005L5.34995 7.65005C5.24995 7.75005 5.13328 7.80005 4.99995 7.80005C4.86662 7.80005 4.74995 7.75005 4.64995 7.65005L3.34995 6.35005ZM13.875 12.9251L15.075 10.9501L17.4 11.1251L15.9 9.35005L16.775 7.20005L14.625 8.07505L12.85 6.60005L13.025 8.90005L11.05 10.1251L13.3 10.6751L13.875 12.9251ZM17.65 20.6501L16.35 19.3501C16.25 19.2501 16.2 19.1334 16.2 19.0001C16.2 18.8667 16.25 18.7501 16.35 18.6501L17.65 17.3501C17.75 17.2501 17.8666 17.2001 18 17.2001C18.1333 17.2001 18.25 17.2501 18.35 17.3501L19.65 18.6501C19.75 18.7501 19.8 18.8667 19.8 19.0001C19.8 19.1334 19.75 19.2501 19.65 19.3501L18.35 20.6501C18.25 20.7501 18.1333 20.8001 18 20.8001C17.8666 20.8001 17.75 20.7501 17.65 20.6501Z"/></svg></span><span class="btnLabel">Auto-fix all issues</span></button>
             </div>
           </div>
         </div>
@@ -2094,7 +1782,7 @@
         const i = str.lastIndexOf(":");
         return i < 0 ? { id: str, kind: "" } : { id: str.slice(0, i), kind: str.slice(i + 1) };
       }
-      // Div-based controls (stat cards, section headers, rows) act like buttons: Enter/Space activates them.
+      // Div-based controls (rows) act like buttons: Enter/Space activates them.
       function bindKeyboardActivate(el, ignoreBubbled){
         el.addEventListener("keydown", (e) => {
           if (e.key !== "Enter" && e.key !== " ") return;
@@ -2103,6 +1791,23 @@
           el.click();
         });
       }
+      // Issue type -> the kind used in issue keys and messages.
+      const FIX_KINDS = {
+        ROGUE_FILL: "fill",
+        ROGUE_STROKE: "stroke",
+        UNSTYLED_TEXT: "text",
+        DETACHED_INSTANCE: "detached",
+        HARDCODED_SPACING: "spacing",
+        HARDCODED_RADIUS: "radius",
+        UNSTYLED_EFFECT: "effect",
+      };
+      const issueKeyOf = (issue) => `${issue.id || ""}:${FIX_KINDS[issue.type] || ""}`;
+      // Rows that can hold several values, each with its own token.
+      const TOKEN_TYPES = new Set(["HARDCODED_SPACING", "HARDCODED_RADIUS", "UNSTYLED_EFFECT"]);
+      const TOKEN_KINDS = new Set(["spacing", "radius", "effect"]);
+      const EMPTY_SUMMARY = {
+        total: 0, detached: 0, unstyledText: 0, rogueFills: 0, rogueStrokes: 0, spacing: 0, radius: 0, effects: 0, ignored: 0,
+      };
       const plural = (n, word) => `${Number(n)} ${word}${Number(n) === 1 ? "" : "s"}`;
 
       // The Auto-fix button's sparkle icon only makes sense in its idle "Auto-fix N matched issues" state —
@@ -2126,6 +1831,9 @@
         confirmTotal: 0,
         confirmTimer: null,
         selectedByKey: {},
+        // Token rows (spacing, radius, effects): key -> { line key: token the user picked }.
+        // Their candidatesByKey entry is the reply's list of lines, each with its own candidates.
+        tokenPicksByKey: {},
         pendingKeys: {},
         pendingCount: 0,
         allActive: false,
@@ -2155,6 +1863,7 @@
         autofixState.requestedByKey = {};
         autofixState.retryByKey = {};
         autofixState.selectedByKey = {};
+        autofixState.tokenPicksByKey = {};
         autofixState.pendingKeys = {};
         autofixState.pendingCount = 0;
         updateMatchingIndicator();
@@ -2191,13 +1900,10 @@
         } else {
           delete document.body.dataset.loading;
         }
-        requestAnimationFrame(() => {
-          scheduleResizeToFit(120);
-        });
       }
 
       // Small, non-disruptive "N matching…" indicator in the issues toolbar — distinct from
-      // setDataLoading()/body[data-loading], which hides the stat grid + issues list for the
+      // setDataLoading()/body[data-loading], which hides the chips + issues list for the
       // duration of the scan itself, not for background per-row candidate fetching afterwards.
       function updateMatchingIndicator(){
         const el = document.getElementById("matchingIndicator");
@@ -2210,6 +1916,7 @@
         } else {
           el.style.display = "none";
         }
+        updateShownCount();
       }
 
       function markCandidatePending(key){
@@ -2238,6 +1945,9 @@
           unstyledText: 0,
           rogueFills: 0,
           rogueStrokes: 0,
+          spacing: 0,
+          radius: 0,
+          effects: 0,
           scannedElements: Number(prevSummary?.scannedElements || 0),
           elementsWithIssues: 0,
           ignored: Number(prevSummary?.ignored || 0),
@@ -2254,6 +1964,9 @@
           if (issue.type === "UNSTYLED_TEXT") summary.unstyledText += 1;
           if (issue.type === "ROGUE_FILL") summary.rogueFills += 1;
           if (issue.type === "ROGUE_STROKE") summary.rogueStrokes += 1;
+          if (issue.type === "HARDCODED_SPACING") summary.spacing += 1;
+          if (issue.type === "HARDCODED_RADIUS") summary.radius += 1;
+          if (issue.type === "UNSTYLED_EFFECT") summary.effects += 1;
           if (issue.id) uniqueIds.add(issue.id);
           if (issue.detachedSourceKey) sourceKeys.add(issue.detachedSourceKey);
           if (Array.isArray(issue.nestedDetached)) summary.nestedDetached += issue.nestedDetached.length;
@@ -2279,8 +1992,13 @@
       function countSuggestionsToReview(){
         const issues = Array.isArray(state.issues) ? state.issues : [];
         return issues.filter((issue) => {
-          if (!issue || issue.type !== "UNSTYLED_TEXT" || issue.mixedText) return false;
-          const key = `${issue.id}:text`;
+          if (!issue || !issue.id) return false;
+          const key = issueKeyOf(issue);
+          if (TOKEN_TYPES.has(issue.type)) {
+            const lines = autofixState.candidatesByKey[key] || [];
+            return lines.some((l) => l.candidates.length) && tokenBindings(issue).length === 0;
+          }
+          if (issue.type !== "UNSTYLED_TEXT" || issue.mixedText) return false;
           return !!autofixState.suggestedByKey[key] && !autofixState.selectedByKey[key] && !autofixState.recommendedByKey[key];
         }).length;
       }
@@ -2478,6 +2196,7 @@
       }
 
       function refreshAutofixRows(){
+        document.querySelectorAll(".tokenLines[data-issue-key]").forEach((el) => updateTokenRow(el.dataset.issueKey, el));
         document.querySelectorAll(".fixDropdown[data-issue-key]").forEach((dropdown) => {
           const key = dropdown.dataset.issueKey;
           if (!key) return;
@@ -2512,6 +2231,8 @@
         // candidate picker, has its own open/close wiring (setupIssuesToolbar), and lives outside
         // any .fixDropdown by design — sweeping it here closed it on every window resize/scroll,
         // including the app's own frequent figma.ui.resize() calls, right after it was opened.
+        document.querySelectorAll(".tokenMenu").forEach((menu) => menu.remove());
+        document.querySelectorAll(".tokenBox[aria-expanded='true']").forEach((box) => box.setAttribute("aria-expanded", "false"));
         document.querySelectorAll(".fixMenu:not(.toolbarMenu)").forEach((menu) => {
           const key = menu.dataset.issueKey;
           if (exceptKey && key === exceptKey) return;
@@ -2642,7 +2363,7 @@
         const allBtn = document.getElementById('autofixAllBtn');
         if (allBtn) {
           const label = allBtn.querySelector('.btnLabel');
-          if (label) label.textContent = "⏳ Preparing fixes...";
+          if (label) label.textContent = "Preparing fixes…";
           setAutofixBtnIcon(allBtn, false);
           allBtn.disabled = true;
         }
@@ -2656,9 +2377,7 @@
           if (!issue || !issue.id) continue;
           if (issue.type === "DETACHED_INSTANCE") continue;
           if (issue.type === "UNSTYLED_TEXT" && issue.mixedText) continue;
-          if (issue.type === "UNSTYLED_TEXT") keys.push(`${issue.id}:text`);
-          if (issue.type === "ROGUE_FILL") keys.push(`${issue.id}:fill`);
-          if (issue.type === "ROGUE_STROKE") keys.push(`${issue.id}:stroke`);
+          if (FIX_KINDS[issue.type]) keys.push(issueKeyOf(issue));
         }
         if (forceRefresh) {
           autofixState.candidatesByKey = {};
@@ -2729,7 +2448,7 @@
         const listRect = list ? list.getBoundingClientRect() : null;
         const visible = [];
         const hidden = [];
-        document.querySelectorAll(".fixDropdown[data-issue-key]").forEach((dropdown) => {
+        document.querySelectorAll(".fixDropdown[data-issue-key], .tokenLines[data-issue-key]").forEach((dropdown) => {
           const key = dropdown.dataset.issueKey || "";
           const issueId = dropdown.dataset.issueId || "";
           if (!key || !issueId) return;
@@ -2764,6 +2483,13 @@
           const next = autofixQueue.queue.shift();
           if (!next) break;
           const { key, issueId, kind, dropdown } = next;
+          if (TOKEN_KINDS.has(kind)) {
+            autofixState.requestedByKey[key] = true;
+            autofixQueue.inFlight.add(key);
+            markCandidatePending(key);
+            parent.postMessage({ pluginMessage: { type: "autofix:candidates", id: issueId, kind, key } }, "*");
+            continue;
+          }
           const trigger = dropdown.querySelector(".fixTrigger");
           const menu = dropdown.querySelector(".fixMenu");
           const fixBtn = document.querySelector(`.fixBtn[data-issue-key="${key}"]`);
@@ -2830,11 +2556,15 @@
         const viewportH = window.innerHeight || document.documentElement.clientHeight || 0;
         const spaceBelow = viewportH - rect.bottom;
         const spaceAbove = rect.top;
-        const preferAbove = spaceAbove > spaceBelow && spaceAbove > 140;
+        // Upward it covers the layer's name, so only when it doesn't fit below. scrollHeight is 0 until it's open.
+        const wanted = Math.min(240, menu.scrollHeight || 240) + 12;
+        const preferAbove = spaceBelow < wanted && spaceAbove > spaceBelow && spaceAbove > 140;
         const available = Math.max(120, Math.min(240, (preferAbove ? spaceAbove : spaceBelow) - 12));
+        // A token box can be narrower than its menu's text.
+        const width = Math.max(Math.round(rect.width), Number(menu.dataset.minWidth) || 0);
         menu.style.maxHeight = `${available}px`;
-        menu.style.width = `${Math.round(rect.width)}px`;
-        menu.style.left = `${Math.round(rect.left)}px`;
+        menu.style.width = `${width}px`;
+        menu.style.left = `${Math.max(8, Math.min(Math.round(rect.left), window.innerWidth - width - 8))}px`;
         const menuHeight = menu.getBoundingClientRect().height || available;
         const top = preferAbove ? rect.top - menuHeight - 6 : rect.bottom + 6;
         menu.style.top = `${Math.max(8, Math.round(top))}px`;
@@ -2850,72 +2580,13 @@
         });
       }
 
-      // --- Auto-resize UI window to fit visible content ---
-      let _fitTimer = null;
-      let _lastResize = { width: 0, height: 0 };
-      let _lastResizeAt = 0;
-
-      function clamp(n, min, max){
-        return Math.min(Math.max(n, min), max);
-      }
-
       // Keep in sync with MIN_W / MIN_H in code.ts (the host clamps to these).
       const UI_MIN_W = 360;
       const UI_MIN_H = 360;
 
-      // Height the window needs to show everything without scrolling. The shell is normally stretched to
-      // the window (100vh) and the issues box stretches with it, so neither can be measured as they are:
-      // that would just report the current window height back and grow it on every pass. Instead, briefly
-      // let both take their natural size, read the shell height, and restore. No paint happens in between.
-      function measureNaturalHeight(){
-        const shell = document.querySelector(".shell");
-        const box = document.getElementById("issuesBox");
-        if (!shell) return 0;
-        const prevShell = shell.style.height;
-        const prevBox = box ? { h: box.style.height, max: box.style.maxHeight } : null;
-        try {
-          shell.style.height = "auto";
-          if (box) {
-            box.style.height = "";
-            box.style.maxHeight = "";
-          }
-          return Math.ceil(shell.getBoundingClientRect().height);
-        } finally {
-          shell.style.height = prevShell;
-          if (box && prevBox) {
-            box.style.height = prevBox.h;
-            box.style.maxHeight = prevBox.max;
-          }
-        }
-      }
-
-      function requestResizeToFit(){
-        try {
-          const width = Math.round(document.documentElement.clientWidth);
-          const height = clamp(measureNaturalHeight() + 2, UI_MIN_H, 1800);
-
-          if (Math.abs(_lastResize.width - width) < 2 && Math.abs(_lastResize.height - height) < 2) return;
-          const now = Date.now();
-          if (now - _lastResizeAt < 180) {
-            // Too soon after the previous resize: retry once it has settled instead of dropping the request.
-            scheduleResizeToFit(200);
-            return;
-          }
-          _lastResize = { width, height };
-          _lastResizeAt = now;
-          parent.postMessage({ pluginMessage: { type: "resize", width, height } }, "*");
-        } catch (e) {
-          // ignore
-        }
-      }
-
-      function scheduleResizeToFit(delay = 60){
-        if (_fitTimer) clearTimeout(_fitTimer);
-        _fitTimer = setTimeout(() => {
-          // two frames to ensure layout has settled
-          requestAnimationFrame(() => requestAnimationFrame(requestResizeToFit));
-        }, delay);
-      }
+      // The window keeps the size the user gave it: the list fills whatever is left and scrolls inside
+      // (see #issuesBox). It used to resize itself to fit every row, which reset the scroll position
+      // right after a scan and could make the window taller than the screen.
 
       const state = {
         isScanning: false,
@@ -2932,7 +2603,7 @@
         listLimit: 200,
         scanCanceled: false,
         issues: [],
-        summary: { total: 0, detached: 0, unstyledText: 0, rogueFills: 0, rogueStrokes: 0, ignored: 0 },
+        summary: { ...EMPTY_SUMMARY },
         lastStatusSub: ""
       };
 
@@ -2943,78 +2614,82 @@
         if (el) el.textContent = text;
       };
 
-      function getIssuesMinHeight(){
-        const root = getComputedStyle(document.documentElement);
-        const row = parseFloat(root.getPropertyValue("--issue-row-min-h")) || 58;
-        const tease = parseFloat(root.getPropertyValue("--issues-tease-h")) || 76;
-        return Math.round((row * 4) + tease);
+      // "95 issues" once a scan is in. Auto-fix writes its own progress titles while it runs.
+      function updateResultTitle(){
+        if (autofixState.allActive || autofixState.preloadingAll) return;
+        const total = Number(state.summary.total || 0);
+        const text = total > 0 ? plural(total, "issue") : "No issues";
+        setStatusTitle(state.scanCanceled ? `Scan canceled · ${text}` : text);
       }
 
-      function updateIssuesBoxHeight(){
-        const box = document.getElementById("issuesBox");
-        const sec = document.getElementById("secIssues");
-        if (!box || !sec) return;
-
-        const secDisplay = getComputedStyle(sec).display;
-        if (secDisplay === "none") {
-          box.style.height = "";
-          box.style.maxHeight = "";
-          return;
-        }
-
-        const rect = box.getBoundingClientRect();
-        if (!rect || !isFinite(rect.top)) return;
-
-        const root = getComputedStyle(document.documentElement);
-        const padBottom = 16;
-        const bottomGap = parseFloat(root.getPropertyValue("--issues-bottom-gap")) || 20;
-        const content = document.querySelector(".content");
-        const contentRect = content ? content.getBoundingClientRect() : null;
-        const viewportBottom = contentRect ? contentRect.bottom : window.innerHeight;
-        const available = Math.floor(viewportBottom - rect.top - padBottom - bottomGap);
-        const minH = getIssuesMinHeight();
-        const height = Math.max(minH, available);
-        box.style.height = `${height}px`;
-        box.style.maxHeight = `${height}px`;
+      // "idle" (checks visible), "no-selection" (same, plus the message) or "results". CSS does the rest.
+      function setView(view){
+        document.body.dataset.view = view;
+        setChecksOpen(false);
       }
 
-      function scheduleIssuesResize(delay = 260){
-        window.setTimeout(() => {
-          requestAnimationFrame(() => {
-            requestAnimationFrame(updateIssuesBoxHeight);
-          });
-        }, delay);
+      // After a scan the checks sit behind the "N checks" button, in place of the results.
+      function setChecksOpen(open){
+        if (open) document.body.dataset.checks = "open";
+        else delete document.body.dataset.checks;
+        $("checksBtn").setAttribute("aria-expanded", String(open));
       }
+
+      // Scanner options: the backend's field, the checkbox, and the box drawn around it.
+      const OPTIONS = [
+        { field: "scanChildren", input: "includeChildren", box: "swChildren" },
+        { field: "checkDetached", input: "detachedInstances", box: "swDetached" },
+        { field: "checkTextStyles", input: "textWithoutStyle", box: "swText" },
+        { field: "checkRogueFills", input: "rogueFills", box: "swFills" },
+        { field: "checkRogueStrokes", input: "rogueStrokes", box: "swStrokes" },
+        { field: "checkSpacing", input: "hardcodedSpacing", box: "swSpacing" },
+        { field: "checkRadius", input: "hardcodedRadius", box: "swRadius" },
+        { field: "checkEffects", input: "unstyledEffects", box: "swEffects" },
+        { field: "ignoreDocLayers", input: "ignoreDocLayers", box: "swDocs" },
+      ];
 
       function getOptions(){
-        return {
-          scanChildren: $("includeChildren").checked,
-          checkDetached: $("detachedInstances").checked,
-          checkTextStyles: $("textWithoutStyle").checked,
-          checkRogueFills: $("rogueFills").checked,
-          checkRogueStrokes: $("rogueStrokes").checked,
-          ignoreDocLayers: $("ignoreDocLayers").checked,
-        };
+        return Object.fromEntries(OPTIONS.map((o) => [o.field, $(o.input).checked]));
       }
 
       function updateSwitchUI(){
-        $("swChildren").dataset.on = String($("includeChildren").checked);
-        $("swDetached").dataset.on = String($("detachedInstances").checked);
-        $("swText").dataset.on = String($("textWithoutStyle").checked);
-        $("swFills").dataset.on = String($("rogueFills").checked);
-        $("swStrokes").dataset.on = String($("rogueStrokes").checked);
-        $("swDocs").dataset.on = String($("ignoreDocLayers").checked);
+        for (const o of OPTIONS) $(o.box).dataset.on = String($(o.input).checked);
+        const boxes = Array.from(document.querySelectorAll("#checksPanel input[type='checkbox']"));
+        const on = boxes.filter((box) => box.checked).length;
+        $("checksCount").textContent = `${on} of ${boxes.length} on`;
+        $("checksBtnLabel").textContent = plural(on, "check");
       }
 
-      function setFiltersActive(){
-        $("filterAll").dataset.active = String(state.activeFilter.size === 0);
-        $("filterDetached").dataset.active = String(state.activeFilter.has("DETACHED_INSTANCE"));
-        $("filterText").dataset.active = String(state.activeFilter.has("UNSTYLED_TEXT"));
-        $("filterFills").dataset.active = String(state.activeFilter.has("ROGUE_FILL"));
-        $("filterStrokes").dataset.active = String(state.activeFilter.has("ROGUE_STROKE"));
-        ["filterAll","filterDetached","filterText","filterFills","filterStrokes"].forEach((id) => {
-          $(id).setAttribute("aria-pressed", $(id).dataset.active);
-        });
+      const FILTER_CHIPS = [
+        { id: "filterDetached", type: "DETACHED_INSTANCE", stat: "statDetached", count: (s) => s.detached },
+        { id: "filterText", type: "UNSTYLED_TEXT", stat: "statText", count: (s) => s.unstyledText },
+        { id: "filterFills", type: "ROGUE_FILL", stat: "statFills", count: (s) => s.rogueFills },
+        { id: "filterStrokes", type: "ROGUE_STROKE", stat: "statStrokes", count: (s) => s.rogueStrokes },
+        { id: "filterSpacing", type: "HARDCODED_SPACING", stat: "statSpacing", count: (s) => s.spacing },
+        { id: "filterRadius", type: "HARDCODED_RADIUS", stat: "statRadius", count: (s) => s.radius },
+        { id: "filterEffects", type: "UNSTYLED_EFFECT", stat: "statEffects", count: (s) => s.effects },
+      ];
+
+      // Counts, pressed state, and which chips show: a type with no issues has no chip, unless it's the
+      // active filter (fixing the last fill must not strand the user in an invisible "Fills" filter).
+      function updateFilterChips(){
+        for (const chip of FILTER_CHIPS) {
+          const el = $(chip.id);
+          const n = Number(chip.count(state.summary) || 0);
+          const active = state.activeFilter.has(chip.type);
+          $(chip.stat).textContent = String(n);
+          el.setAttribute("aria-pressed", String(active));
+          el.hidden = n === 0 && !active;
+        }
+        $("filterAll").hidden = state.activeFilter.size === 0;
+        updateShownCount();
+      }
+
+      // "28 of 95" while a filter is on. Gives its place to "Matching N…" while that runs.
+      function updateShownCount(){
+        const el = $("shownCount");
+        const show = state.activeFilter.size > 0 && autofixState.pendingCount === 0;
+        el.textContent = show ? `${filteredIssues().length} of ${state.issues.length}` : "";
       }
 
       function typeToLabel(type){
@@ -3022,6 +2697,9 @@
         if (type === "UNSTYLED_TEXT") return "Text";
         if (type === "ROGUE_FILL") return "Fill";
         if (type === "ROGUE_STROKE") return "Stroke";
+        if (type === "HARDCODED_SPACING") return "Spacing";
+        if (type === "HARDCODED_RADIUS") return "Radius";
+        if (type === "UNSTYLED_EFFECT") return "Effect";
         return type;
       }
 
@@ -3071,7 +2749,12 @@
 </g>
 </svg>`;
         }
-        return "";
+        // Same glyph and color as the type's filter chip, 14px in a 25px badge.
+        const chip = FILTER_CHIPS.find((c) => c.type === type);
+        const glyph = chip && document.querySelector(`#${chip.id} path`);
+        if (!glyph) return "";
+        const color = $(chip.id).style.getPropertyValue("--chip-color");
+        return `<svg width="25" height="25" viewBox="0 0 25 25" fill="none" style="color:${color}"><rect width="25" height="25" rx="12.5" fill="currentColor" fill-opacity="0.2"/><g transform="translate(5.5 5.5) scale(${14 / 24})"><path d="${glyph.getAttribute("d")}" fill="currentColor"/></g></svg>`;
       }
 
       function filteredIssues(){
@@ -3079,7 +2762,7 @@
         return state.issues.filter(i => state.activeFilter.has(i.type));
       }
 
-      const TYPE_SORT_ORDER = ["DETACHED_INSTANCE", "UNSTYLED_TEXT", "ROGUE_FILL", "ROGUE_STROKE"];
+      const TYPE_SORT_ORDER = FILTER_CHIPS.map((chip) => chip.type);
 
       // Purely client-side; composes with filteredIssues() and doesn't touch the backend.
       function sortIssues(issues){
@@ -3193,6 +2876,238 @@
         return row;
       }
 
+      // Arrow keys move through a menu's options, Escape closes it.
+      function bindMenuKeys(menu, close){
+        menu.addEventListener("keydown", (e) => {
+          const opts = Array.from(menu.querySelectorAll(".fixOption:not([data-disabled])"));
+          const at = opts.indexOf(document.activeElement);
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            const next = e.key === "ArrowDown" ? at + 1 : at - 1;
+            if (opts[next]) opts[next].focus();
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            close();
+          }
+        });
+      }
+
+      // The token a line shows, and whether Fix applies it: an exact match or a hand-picked token
+      // does, a nearest match waits for the user. Matched on the value too, so a reply for an older
+      // value of the same line is never used.
+      function tokenMatch(key, line){
+        const reply = (autofixState.candidatesByKey[key] || []).find((l) => l.key === line.key && l.text === line.text);
+        if (!reply) return { loaded: false, token: null, applies: false, candidates: [] };
+        const pickedId = (autofixState.tokenPicksByKey[key] || {})[line.key];
+        const picked = pickedId ? reply.candidates.find((c) => c.id === pickedId) : null;
+        const token = picked || reply.candidates[0] || null;
+        return { loaded: true, token, applies: !!token && (!!picked || token.exact), candidates: reply.candidates };
+      }
+
+      function tokenBindings(issue){
+        const key = issueKeyOf(issue);
+        return (issue.lines || [])
+          .map((line) => ({ line, ...tokenMatch(key, line) }))
+          .filter((m) => m.applies)
+          .map((m) => ({ line: m.line.key, text: m.line.text, candidateId: m.token.id }));
+      }
+
+      const ARROW_WORDS = { "↕": "vertical", "↔": "horizontal", "↖": "top left", "↗": "top right", "↙": "bottom left", "↘": "bottom right" };
+      const spokenLabel = (label) => label.replace(/[↕↔↖↗↙↘]/g, (c) => ARROW_WORDS[c]);
+
+      // "Gap  12 → [space/300]", one line per value. updateTokenRow fills the boxes in.
+      function buildTokenLines(issue, key, fixBtn){
+        const el = document.createElement("div");
+        el.className = "tokenLines";
+        el.dataset.issueKey = key;
+        el.dataset.issueId = issue.id;
+        el.issue = issue;
+        el.fixBtn = fixBtn;
+        el.boxes = (issue.lines || []).map((line) => {
+          const lineEl = document.createElement("div");
+          lineEl.className = "tokenLine";
+          const label = document.createElement("span");
+          label.className = "tokenLabel";
+          label.textContent = line.label;
+          const value = document.createElement("span");
+          value.className = "tokenValue";
+          value.textContent = line.text;
+          const arrow = document.createElement("span");
+          arrow.className = "tokenArrow";
+          arrow.setAttribute("aria-hidden", "true");
+          arrow.textContent = "→";
+          const box = document.createElement("button");
+          box.type = "button";
+          box.className = "tokenBox";
+          box.setAttribute("aria-haspopup", "listbox");
+          box.setAttribute("aria-expanded", "false");
+          const text = document.createElement("span");
+          text.className = "tokenBoxText";
+          box.appendChild(text);
+          box.insertAdjacentHTML("beforeend", `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7 10l5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`);
+          box.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const wasOpen = box.getAttribute("aria-expanded") === "true";
+            closeAllFixDropdowns();
+            if (!wasOpen) openTokenMenu(el, line, box);
+          });
+          lineEl.append(label, value, arrow, box);
+          el.appendChild(lineEl);
+          return { line, box, text };
+        });
+        updateTokenRow(key, el);
+        return el;
+      }
+
+      // done: the row's Fix came back, so its "Fixing…" state is over.
+      function updateTokenRow(key, el, done = false){
+        const lines = el || document.querySelector(`.tokenLines[data-issue-key="${key}"]`);
+        if (!lines) return;
+        for (const { line, box, text } of lines.boxes) {
+          const { loaded, token, applies } = tokenMatch(key, line);
+          const match = !loaded ? "loading" : !token ? "none" : applies ? "exact" : "near";
+          box.dataset.match = match;
+          box.disabled = !loaded;
+          text.textContent = match === "loading" ? "Matching…" : token ? token.name : "No match";
+          const about = match === "near" ? "nearest token, not applied until you pick it" : match === "exact" ? (token.exact ? "exact match" : "picked by you") : "";
+          box.title = token ? `${token.collectionName} / ${token.name} · ${token.text || "same type"}${about ? ` (${about})` : ""}` : "";
+          box.setAttribute("aria-label", `${spokenLabel(line.label)} ${line.text}: ${text.textContent}${about ? `, ${about}` : ""}`);
+        }
+        const fixBtn = lines.fixBtn;
+        if (done) fixBtn.dataset.state = "";
+        if (fixBtn.dataset.state === "loading") return;
+        const n = tokenBindings(lines.issue).length;
+        fixBtn.textContent = lines.boxes.length > 1 && n > 0 ? `Fix ${n}` : "Fix";
+        fixBtn.disabled = n === 0;
+        fixBtn.title = n > 0 ? "" : "Pick a token first";
+      }
+
+      function openTokenMenu(el, line, box){
+        const { issue } = el;
+        const key = el.dataset.issueKey;
+        const { token, applies, candidates } = tokenMatch(key, line);
+        const isEffect = issue.type === "UNSTYLED_EFFECT";
+        const menu = document.createElement("div");
+        menu.className = "fixMenu tokenMenu";
+        menu.dataset.issueKey = key;
+        menu.dataset.minWidth = "248";
+        menu.setAttribute("role", "listbox");
+        menu.addEventListener("click", (e) => e.stopPropagation());
+        const close = () => {
+          closeAllFixDropdowns();
+          box.focus();
+        };
+        bindMenuKeys(menu, close);
+
+        const addOption = (label, note, onPick) => {
+          const opt = document.createElement("div");
+          opt.className = "fixOption";
+          opt.setAttribute("role", "option");
+          opt.setAttribute("aria-selected", "false");
+          opt.tabIndex = 0;
+          bindKeyboardActivate(opt, false);
+          const text = document.createElement("span");
+          text.className = "fixOptionText";
+          text.textContent = label;
+          opt.appendChild(text);
+          if (note) {
+            const noteEl = document.createElement("span");
+            noteEl.className = "fixOptionNote";
+            noteEl.textContent = note;
+            opt.appendChild(noteEl);
+          }
+          opt.addEventListener("click", onPick);
+          menu.appendChild(opt);
+          return opt;
+        };
+
+        const head = document.createElement("div");
+        head.className = "tokenMenuHead";
+        const exact = candidates.some((c) => c.exact);
+        if (!candidates.length) head.textContent = isEffect ? "No effect style is close to this." : `No token is close to ${line.text}.`;
+        else if (exact) head.textContent = candidates.length > 1 ? "Exact matches" : "Exact match";
+        else head.textContent = isEffect ? "No style matches exactly. Nearest:" : `No token is exactly ${line.text}. Nearest:`;
+        head.dataset.match = candidates.length && !exact ? "near" : "";
+        menu.appendChild(head);
+
+        for (const c of candidates) {
+          // The file and its library often both have a "space/12": say which one is which.
+          const twin = candidates.some((o) => o !== c && o.name === c.name);
+          const opt = addOption(c.name, [twin && c.library ? "Library" : "", c.text, c.delta].filter(Boolean).join(" · "), () => {
+            const picks = autofixState.tokenPicksByKey[key] || (autofixState.tokenPicksByKey[key] = {});
+            picks[line.key] = c.id;
+            updateTokenRow(key, el);
+            refreshAutofixAllButton();
+            close();
+          });
+          const selected = applies && token.id === c.id;
+          opt.dataset.selected = String(selected);
+          opt.setAttribute("aria-selected", String(selected));
+          opt.title = `${c.collectionName} / ${c.name}`;
+        }
+
+        const rule = document.createElement("div");
+        rule.className = "tokenMenuRule";
+        menu.appendChild(rule);
+        const keep = addOption(isEffect ? "Keep it and ignore this effect" : `Keep ${line.text} and ignore this property`, "", () => {
+          close();
+          parent.postMessage({ pluginMessage: isEffect
+            ? { type: "issue:ignore", id: issue.id, issueType: issue.type }
+            : { type: "issue:keep", id: issue.id, issueType: issue.type, line: line.key } }, "*");
+        });
+        keep.classList.add("tokenKeep");
+
+        document.body.appendChild(menu);
+        menu.classList.add("isOpen");
+        box.setAttribute("aria-expanded", "true");
+        positionFixDropdown(box, menu);
+        (menu.querySelector('.fixOption[data-selected="true"]') || menu.querySelector(".fixOption")).focus({ preventScroll: true });
+      }
+
+      function receiveTokenLines(key, msg){
+        const lines = Array.isArray(msg.lines) ? msg.lines : [];
+        const found = lines.some((l) => l.candidates.length);
+        if (!found && msg.debug && msg.debug.libraryImporting && scheduleCandidateRetry(key, 1200)) {
+          releasePreloadSlot(key, false);
+          return;
+        }
+        autofixState.candidatesByKey[key] = lines;
+        refreshAutofixAllButton();
+        markCandidateDone(key);
+        updateTokenRow(key);
+        releasePreloadSlot(key, true);
+        scheduleAutofixQueue();
+      }
+
+      // The backend's current view of one layer's token issue, after a fix, an ignore, a kept value
+      // or a restore: what's still open and what's ignored.
+      function applyTokenIssueState(msg){
+        const id = String(msg.id || "");
+        const place = (list, issue) => {
+          const at = list.findIndex((i) => String(i.id) === id && i.type === msg.issueType);
+          if (at >= 0 && issue) list[at] = issue;
+          else if (at >= 0) list.splice(at, 1);
+          else if (issue) list.push(issue);
+        };
+        const ignoredBefore = state.ignoredIssues.length;
+        place(state.issues, msg.issue);
+        place(state.ignoredIssues, msg.ignoredIssue);
+
+        const key = `${id}:${FIX_KINDS[msg.issueType]}`;
+        const lines = msg.issue ? msg.issue.lines || [] : [];
+        if (!lines.every((line) => tokenMatch(key, line).loaded)) {
+          // A value changed, or a restored line was never matched: ask again.
+          delete autofixState.candidatesByKey[key];
+          delete autofixState.requestedByKey[key];
+          delete autofixState.retryByKey[key];
+        }
+        state.summary = recalcSummaryFromIssues(state.issues, state.summary);
+        state.summary.ignored = Math.max(0, Number(state.summary.ignored || 0) + state.ignoredIssues.length - ignoredBefore);
+        setStats(state.summary);
+        updateIgnoredLink();
+        renderList(true);
+      }
+
       // One issue row: name, path, notes, fix control, ignore button. inGroup: shown under a
       // detached group row, which already names the source and says whether it's reachable.
       function buildIssueRow(issue, idx, inGroup = false){
@@ -3301,9 +3216,10 @@
 
         const isDetached = issue.type === "DETACHED_INSTANCE";
         const isTextIssue = issue.type === "UNSTYLED_TEXT";
-        const canAutofix = issue.type === "ROGUE_FILL" || issue.type === "ROGUE_STROKE" || isDetached || isTextIssue;
-        const fixKind = issue.type === "ROGUE_FILL" ? "fill" : issue.type === "ROGUE_STROKE" ? "stroke" : (isDetached ? "detached" : (isTextIssue ? "text" : ""));
-        const issueKey = `${issue.id || ""}:${fixKind}`;
+        const isTokenIssue = TOKEN_TYPES.has(issue.type);
+        const fixKind = FIX_KINDS[issue.type] || "";
+        const canAutofix = !!fixKind;
+        const issueKey = issueKeyOf(issue);
 
         const fixBtn = document.createElement("button");
         fixBtn.className = "fixBtn";
@@ -3319,7 +3235,10 @@
         fixBtn.addEventListener("click", (e) => {
           e.preventDefault();
           e.stopPropagation();
-          if (!isDetached) {
+          const bindings = isTokenIssue ? tokenBindings(issue) : undefined;
+          if (isTokenIssue) {
+            if (!bindings.length) return;
+          } else if (!isDetached) {
             const value = dropdown ? dropdown.dataset.value || "" : "";
             if (!value) return;
           }
@@ -3332,13 +3251,14 @@
               id: issue.id,
               issueType: issue.type,
               candidateId: isDetached ? "" : (dropdown ? dropdown.dataset.value || "" : ""),
-              kind: fixKind
+              kind: fixKind,
+              bindings
             }
           }, "*");
         });
 
         // Kept as a named flag since several checks below read it.
-        const showAutofixUI = true;
+        const showAutofixUI = !isTokenIssue;
         const fixRow = document.createElement("div");
         fixRow.className = "fixRow";
         const loadingRow = document.createElement("div");
@@ -3430,21 +3350,12 @@
           menu = document.createElement("div");
           menu.className = "fixMenu";
           menu.setAttribute("role", "listbox");
-          menu.addEventListener("keydown", (e) => {
-            const opts = Array.from(menu.querySelectorAll(".fixOption:not([data-disabled])"));
-            const at = opts.indexOf(document.activeElement);
-            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-              e.preventDefault();
-              const next = e.key === "ArrowDown" ? at + 1 : at - 1;
-              if (opts[next]) opts[next].focus();
-            } else if (e.key === "Escape") {
-              e.preventDefault();
-              dropdown.classList.remove("isOpen");
-              row.classList.remove("isOpen");
-              menu.classList.remove("isOpen");
-              if (menu.parentElement !== dropdown) dropdown.appendChild(menu);
-              trigger.focus();
-            }
+          bindMenuKeys(menu, () => {
+            dropdown.classList.remove("isOpen");
+            row.classList.remove("isOpen");
+            menu.classList.remove("isOpen");
+            if (menu.parentElement !== dropdown) dropdown.appendChild(menu);
+            trigger.focus();
           });
           menu.dataset.issueId = issue.id;
           menu.dataset.issueKey = issueKey;
@@ -3514,6 +3425,7 @@
           }
           row.appendChild(fixRow);
         }
+        if (isTokenIssue) row.appendChild(buildTokenLines(issue, issueKey, fixBtn));
         if (isTextIssue && issue.mixedText) {
           const warn = document.createElement("div");
           warn.className = "fixWarning";
@@ -3538,10 +3450,8 @@
         if (!issues || issues.length === 0){
           const div = document.createElement("div");
           div.className = "empty";
-          div.textContent = state.scanComplete ? "No issues found for this category." : "Run a scan to see issues here.";
+          div.textContent = state.activeFilter.size > 0 ? "No issues left in this category." : "No issues to show.";
           list.appendChild(div);
-          // After rendering, re-measure to prevent the list from being clipped
-          scheduleResizeToFit(80);
           return;
         }
         
@@ -3585,9 +3495,6 @@
           list.appendChild(more);
         }
         if (prevScroll) list.scrollTop = prevScroll;
-        // After rendering, re-measure to prevent the list from being clipped
-        updateIssuesBoxHeight();
-        scheduleResizeToFit(80);
         // Ensure any cached candidate responses are applied to freshly rendered rows.
         setTimeout(refreshAutofixRows, 80);
         setTimeout(scheduleAutofixQueue, 140);
@@ -3607,34 +3514,21 @@
       }
 
       function setStats(summary){
-        $("statTotal").textContent = summary.total;
-        $("statDetached").textContent = summary.detached;
-        $("statText").textContent = summary.unstyledText;
-        $("statFills").textContent = summary.rogueFills;
-        $("statStrokes").textContent = summary.rogueStrokes;
+        updateFilterChips();
+        updateResultTitle();
 
         const scanned = Number(summary.scannedElements || 0);
         const withIssues = Number(summary.elementsWithIssues || 0);
-
+        const totalIssues = Number(summary.total || 0);
         const score = computeHealthScore(summary);
 
-        // Status line should emphasize coverage, but read nicely when perfect.
-        const totalIssues = Number(summary.total || 0);
-        const elWord = (n) => (Number(n) === 1 ? "element" : "elements");
-        const hasHave = (n) => (Number(n) === 1 ? "has" : "have");
-
-        const elementsLine = scanned > 0
-          ? (withIssues === 0
-              ? `${scanned} audited ${elWord(scanned)} without issues.`
-              // One element can carry several issues (a fill and a stroke), so say so when the
-              // counts differ instead of showing "72 of …" next to "73 issues".
-              : totalIssues > withIssues
-                ? `${plural(totalIssues, "issue")} on ${withIssues} of ${scanned} audited ${elWord(scanned)}.`
-                : `${withIssues} of ${scanned} audited ${elWord(scanned)} ${hasHave(withIssues)} issues.`)
-          : `Found ${plural(totalIssues, "issue")} in scan.`;
-
-        // Health % is shown in the gauge; use this line to communicate audit coverage.
-        $("statusSubText").textContent = elementsLine;
+        // One element can carry several issues (a fill and a stroke), so the element count sits next
+        // to the issue count in the title.
+        const coverage = scanned === 0 ? ""
+          : totalIssues === 0 ? `${plural(scanned, "element")} checked`
+          : `on ${withIssues} of ${plural(scanned, "element")}`;
+        state.lastStatusSub = [coverage, `${score}% healthy`].filter(Boolean).join(" · ");
+        $("statusSubText").textContent = state.lastStatusSub;
 
         // What the counts above mean, and what was deliberately left out of them.
         const notes = [];
@@ -3649,17 +3543,11 @@
         if (summary.gradients) notCounted.push(`${plural(summary.gradients, "gradient")} (variables can't store gradients)`);
         if (summary.docLayers) notCounted.push(plural(summary.docLayers, "documentation layer"));
         if (notCounted.length) notes.push(`Not counted: ${notCounted.join(", ")}`);
-        const notesEl = $("scanNotes");
-        const infoWrap = $("scanInfoWrap");
-        if (notesEl && infoWrap) {
-          notesEl.textContent = notes.map((n) => n + ".").join("\n");
-          infoWrap.hidden = notes.length === 0;
-        }
-        state.lastStatusSub = elementsLine;
+        notes.push("Healthy = (audited elements − elements with issues) ÷ audited elements");
+        $("scanNotes").textContent = notes.map((n) => n + ".").join("\n");
 
         // Safety reset: if auto-fix is not active, ensure progress UI + button state are restored.
         if (!autofixState.allActive) {
-          setAutofixProgressUI(false, "", 0);
           setAutofixInline(false, "", 0);
           refreshAutofixAllButton();
         }
@@ -3689,17 +3577,13 @@
           if (tease) tease.style.display = n > 0 ? 'block' : 'none';
         }
 
-        // Use percent as the gauge value; keep letter-grade only for celebration logic.
-        updateGauge(score, `${score}%`);
+        updateGauge(score);
 
         // Celebration for perfect scans (A-range + zero issues) — never on a canceled/partial scan.
-        const isPerfect = !state.scanCanceled && Number(summary.total || 0) === 0 && (scanned > 0 ? withIssues === 0 : true) && score >= 90;
-        // Hide the Issues section (and its divider) when the scan is perfect (100% health and no issues)
-        const secIssues = document.getElementById('secIssues');
-        const issuesDivider = document.getElementById('issuesDivider');
-        const shouldHideIssues = score === 100 && (withIssues === 0) && (Number(summary.total || 0) === 0);
-        if (secIssues) secIssues.style.display = shouldHideIssues ? 'none' : '';
-        if (issuesDivider) issuesDivider.style.display = shouldHideIssues ? 'none' : '';
+        const isPerfect = state.scanComplete && !state.scanCanceled && Number(summary.total || 0) === 0 && (scanned > 0 ? withIssues === 0 : true) && score >= 90;
+        // Nothing to list: the summary card says it all. Ignored issues stay reachable from the toolbar.
+        $("secIssues").hidden = totalIssues === 0 && Number(summary.ignored || 0) === 0;
+        $("secIssues").dataset.empty = String(totalIssues === 0);
         const statusCard = document.querySelector('.statusCard');
         const msgEl = document.getElementById('celebrateMsg');
         const confetti = document.getElementById('confetti');
@@ -3742,10 +3626,8 @@
         const issues = Array.isArray(state.issues) ? state.issues : [];
         const unresolved = issues.some((issue) => {
           if (!issue || !issue.id) return false;
-          const kind = issue.type === "ROGUE_FILL" ? "fill"
-            : issue.type === "ROGUE_STROKE" ? "stroke"
-            : (issue.type === "UNSTYLED_TEXT" && !issue.mixedText ? "text" : "");
-          return !!kind && !autofixState.candidatesByKey[`${issue.id}:${kind}`];
+          if (issue.type === "DETACHED_INSTANCE" || issue.mixedText) return false;
+          return !!FIX_KINDS[issue.type] && !autofixState.candidatesByKey[issueKeyOf(issue)];
         });
         const n = buildAutofixAllPlan().total;
         const toReview = countSuggestionsToReview();
@@ -3769,26 +3651,26 @@
         const allBtn = document.getElementById('autofixAllBtn');
         if (allBtn) {
           const label = allBtn.querySelector('.btnLabel');
-          if (label) label.textContent = "⏳ Preparing fixes...";
+          if (label) label.textContent = "Preparing fixes…";
           setAutofixBtnIcon(allBtn, false);
           allBtn.disabled = true;
         }
         setAutofixInline(true, "Preparing fixes...", 0);
-        setStatusTitle("Auto-fix: preparing fixes…");
+        setStatusTitle("Preparing fixes…");
         await startAutofixPreload(!confirming);
         const plan = buildAutofixAllPlan();
         const afterPreload = () => {
           autofixState.preloadingAll = false;
           setAutofixInline(false, "", 0);
-          setStatusTitle(state.scanComplete ? "Scan status: completed" : "Status: idle");
+          updateResultTitle();
           updateScanDisabled();
         };
         if (!plan.total) {
           const review = plan.skipped.lowConfidence + plan.skipped.noCandidate + plan.skipped.mixedText;
-          setAutofixProgressUI(true, review > 0
+          $("statusSubText").textContent = review > 0
             ? `No high-confidence fixes found. ${review} need review.`
-            : "No high-confidence fixes found.", 0);
-          setTimeout(() => setAutofixProgressUI(false, "", 0), 2400);
+            : "No high-confidence fixes found.";
+          setTimeout(() => { $("statusSubText").textContent = state.lastStatusSub; }, 2400);
           afterPreload();
           restoreAutofixButton();
           return;
@@ -3809,7 +3691,6 @@
           return;
         }
         autofixState.confirmTotal = 0;
-        setAutofixProgressUI(false, "", 0);
         setAutofixInline(true, "Auditing for high-confidence fixes...", 0);
         autofixState.allActive = true;
         updateScanDisabled();
@@ -3817,13 +3698,9 @@
         autofixState.baseScore = computeHealthScore(state.summary);
         autofixState.baseTotal = Number(state.summary.total || 0);
         document.body.dataset.fixing = "true";
-        startFixingGauge();
-        if (state.lastStatusSub) {
-          $("statusSubText").textContent = state.lastStatusSub;
-        }
         if (allBtn) {
           const label = allBtn.querySelector('.btnLabel');
-          if (label) label.textContent = `⏳ Auto-fixing ${plural(plan.total, "issue")}...`;
+          if (label) label.textContent = `Auto-fixing ${plural(plan.total, "issue")}...`;
           setAutofixBtnIcon(allBtn, false);
           allBtn.disabled = true;
         }
@@ -3858,18 +3735,21 @@
             skipped.conflicts += 1;
             continue;
           }
-          let kind = "";
-          if (issue.type === "UNSTYLED_TEXT") {
-            if (issue.mixedText) {
-              skipped.mixedText += 1;
-              continue;
+          const kind = FIX_KINDS[issue.type];
+          if (!kind) continue;
+          if (issue.mixedText) {
+            skipped.mixedText += 1;
+            continue;
+          }
+          if (TOKEN_TYPES.has(issue.type)) {
+            // Exact and hand-picked tokens only; a nearest match would move the layout.
+            const bindings = tokenBindings(issue);
+            if (bindings.length) {
+              items.push({ id: issue.id, issueType: issue.type, kind, candidateId: "", bindings });
+            } else {
+              const lines = autofixState.candidatesByKey[issueKeyOf(issue)] || [];
+              skipped[lines.some((l) => l.candidates.length) ? "lowConfidence" : "noCandidate"] += 1;
             }
-            kind = "text";
-          } else if (issue.type === "ROGUE_FILL") {
-            kind = "fill";
-          } else if (issue.type === "ROGUE_STROKE") {
-            kind = "stroke";
-          } else {
             continue;
           }
           const pick = pickAutofixCandidate(`${issue.id}:${kind}`);
@@ -3883,16 +3763,6 @@
         return { items, total: items.length, skipped };
       }
 
-      function setAutofixProgressUI(active, progressText, percent){
-        const bar = document.getElementById("autofixProgress");
-        const barFill = document.getElementById("autofixProgressBar");
-        const text = document.getElementById("autofixProgressText");
-        if (bar) bar.style.display = active ? "block" : "none";
-        if (text) text.style.display = active ? "block" : "none";
-        if (text) text.textContent = progressText || "";
-        if (barFill) barFill.style.width = `${Math.max(0, Math.min(100, percent || 0))}%`;
-      }
-
       function setAutofixInline(active, text, percent){
         const box = document.getElementById("issuesBox");
         const inline = document.getElementById("autofixInline");
@@ -3901,6 +3771,8 @@
         const inlinePercent = document.getElementById("autofixInlinePercent");
         const inlineRow = document.querySelector(".autofixInlineRow");
         const inlineCancel = document.getElementById("autofixInlineCancel");
+        // In a short window the progress and its Cancel button can start out below the fold.
+        if (box && active && box.dataset.autofix !== "true") box.scrollIntoView({ block: "nearest" });
         if (box) box.dataset.autofix = String(!!active);
         if (inline) {
           inline.classList.toggle("isVisible", !!active);
@@ -3915,7 +3787,7 @@
         const isAudit = /auditing|preparing/i.test(String(text || "").toLowerCase());
         if (inlineRow) inlineRow.style.display = isAudit ? "none" : "flex";
         if (inlineCancel) {
-          inlineCancel.style.display = (active && !isAudit) ? "block" : "none";
+          inlineCancel.style.display = (active && !isAudit) ? "" : "none";
           inlineCancel.disabled = !!autofixState.canceling;
           if (autofixState.canceling) inlineCancel.textContent = "Canceling...";
           else inlineCancel.textContent = "Cancel Auto-fix";
@@ -3924,10 +3796,8 @@
       }
 
       function clearAutofixUI(){
-        setAutofixProgressUI(false, "", 0);
         setAutofixInline(false, "", 0);
         delete document.body.dataset.fixing;
-        stopFixingGauge();
         autofixState.baseSummary = null;
         autofixState.baseScore = null;
         autofixState.baseTotal = null;
@@ -3935,229 +3805,24 @@
         refreshAutofixAllButton();
       }
 
-      function initStatChrome(){
-        // color stat values to match design
-        try {
-          $("statTotal").style.color = '#ffffff';
-          $("statDetached").style.color = getComputedStyle(document.documentElement).getPropertyValue('--violet') || '#A47BF6';
-          $("statText").style.color = getComputedStyle(document.documentElement).getPropertyValue('--cyan') || '#22d3ee';
-          $("statFills").style.color = getComputedStyle(document.documentElement).getPropertyValue('--red') || '#f87171';
-          $("statStrokes").style.color = getComputedStyle(document.documentElement).getPropertyValue('--orange') || '#f59e0b';
-        } catch (e) {}
-        updateIssuesBoxHeight();
-        scheduleResizeToFit(80);
-        if (!autofixState.allActive) {
-          setAutofixInline(false, "", 0);
-        }
-      }
-      initStatChrome();
-      
-
-      // --- HealthGauge.tsx logic (adapted): SVG mask animation ---
-      let _gaugeAnim = null;
-      let _currentGaugeScore = 0;
-      let _gaugeTargetScore = 0;
-      let _fixGaugeActive = false;
-      let _fixGaugeFrame = null;
-
       function gaugeColor(score){
         const s = Math.max(0, Math.min(100, Number(score || 0)));
         // Use Systemic lime for A-range (celebration)
         if (s >= 90) return "#A3E635";
-        if (s >= 80) return "#6366f1"; // indigo
+        if (s >= 80) return "#818cf8"; // indigo, light enough for the 11px percent
         if (s >= 70) return "#f59e0b"; // amber
         if (s >= 60) return "#f97316"; // orange
         return "#ef4444"; // red
       }
 
-      function adjustColor(hex, amount){
-        const clean = String(hex || "").replace("#", "");
-        if (clean.length !== 6) return hex;
-        const num = parseInt(clean, 16);
-        const clamp = (v) => Math.max(0, Math.min(255, v));
-        const r = clamp((num >> 16) + amount);
-        const g = clamp(((num >> 8) & 0xff) + amount);
-        const b = clamp((num & 0xff) + amount);
-        return "#" + [r,g,b].map(v => v.toString(16).padStart(2, "0")).join("");
-      }
-
-      function maskPathForScore(score){
-        const s = Math.max(0, Math.min(100, Number(score || 0)));
-        // angle from 180° (left) to 360° (right)
-        const angleDeg = 180 + (s / 100) * 180;
-        const rad = (angleDeg * Math.PI) / 180;
-        const x = 55 + 60 * Math.cos(rad);
-        const y = 55 + 60 * Math.sin(rad);
-        return `M 55 55 L -5 55 A 60 60 0 0 1 ${x} ${y} Z`;
-      }
-
-      function easeOutCubic(t){
-        return 1 - Math.pow(1 - t, 3);
-      }
-
-      function updateGauge(score, grade, animate = true, force = false){
-        const gauge = document.querySelector('[data-gauge]');
-        if (!gauge) return;
-
-        const maskDef = gauge.querySelector('[data-role="maskDef"]');
-        const maskPath = gauge.querySelector('[data-role="mask"]');
-        const active = gauge.querySelector('[data-role="active"]');
-        const healthEl = gauge.querySelector('[data-role="grade"]');
-        const gradient = gauge.querySelector('[data-role="activeGradient"]');
-        const gradStopA = gradient ? gradient.querySelector('[data-role="gradStopA"]') : null;
-        const gradStopB = gradient ? gradient.querySelector('[data-role="gradStopB"]') : null;
-
-        if (!maskDef || !maskPath || !active || !healthEl) return;
-
-        // Ensure unique mask id (avoids weird SVG masking bugs)
-        if (!gauge.dataset.maskId){
-          const uid = "systemic-gauge-mask-" + Math.random().toString(16).slice(2);
-          gauge.dataset.maskId = uid;
-          maskDef.setAttribute("id", uid);
-          active.setAttribute("mask", `url(#${uid})`);
-        }
-        if (gradient && !gauge.dataset.gradId){
-          const gid = "systemic-gauge-gradient-" + Math.random().toString(16).slice(2);
-          gauge.dataset.gradId = gid;
-          gradient.setAttribute("id", gid);
-        }
-
-        const target = Math.max(0, Math.min(100, Number(score || 0)));
-        _gaugeTargetScore = target;
-        const color = gaugeColor(target);
-
-        // Apply color + text
-        if (gradStopA && gradStopB) {
-          gradStopA.setAttribute("stop-color", adjustColor(color, 28));
-          gradStopB.setAttribute("stop-color", adjustColor(color, -24));
-        }
-        active.setAttribute("fill", color);
-        healthEl.style.color = color;
-        healthEl.textContent = grade;
-
-        // Cancel any existing animation
-        if (_gaugeAnim != null) {
-          cancelAnimationFrame(_gaugeAnim);
-          _gaugeAnim = null;
-        }
-
-        if (!animate) {
-          _currentGaugeScore = target;
-          maskPath.setAttribute("d", maskPathForScore(target));
-          return;
-        }
-
-        const start = _currentGaugeScore;
-        const delta = target - start;
-        const duration = 700;
-        const t0 = performance.now();
-
-        const tick = (now) => {
-          const t = Math.min(1, (now - t0) / duration);
-          const eased = easeOutCubic(t);
-          const value = start + delta * eased;
-          maskPath.setAttribute("d", maskPathForScore(value));
-
-          if (t < 1) {
-            _gaugeAnim = requestAnimationFrame(tick);
-          } else {
-            _currentGaugeScore = target;
-            _gaugeAnim = null;
-          }
-        };
-
-        maskPath.setAttribute("d", maskPathForScore(start));
-        _gaugeAnim = requestAnimationFrame(tick);
-      }
-
-      function startFixingGauge(){
-        _fixGaugeActive = false;
-        if (_fixGaugeFrame != null) {
-          cancelAnimationFrame(_fixGaugeFrame);
-          _fixGaugeFrame = null;
-        }
-        updateGauge(_gaugeTargetScore, `${Math.round(_gaugeTargetScore)}%`, false, true);
-      }
-
-      function stopFixingGauge(){
-        _fixGaugeActive = false;
-        if (_fixGaugeFrame != null) {
-          cancelAnimationFrame(_fixGaugeFrame);
-          _fixGaugeFrame = null;
-        }
-        updateGauge(_gaugeTargetScore, `${Math.round(_gaugeTargetScore)}%`, false, true);
-      }
-
-            function showResults(visible){
-              const el = $("results");
-              if (!el) return;
-
-              if (visible){
-                el.style.display = "flex";
-
-                // Restart transitions/animations every time we show results
-                el.classList.remove("isVisible");
-                void el.offsetHeight; // force reflow
-
-                // next frame: allow transition + stagger animations to run
-                requestAnimationFrame(() => el.classList.add("isVisible"));
-              } else {
-                el.classList.remove("isVisible");
-                // after transition: hide
-                window.setTimeout(() => {
-                  if (!el.classList.contains("isVisible")) {
-                    el.style.display = "none";
-                    // Now that layout has actually changed, resize to fit
-                    requestResizeToFit();
-                  }
-                }, 220);
-              }
-            }
-
-      function showNoSelection(){
-        // Mark empty-state view first so CSS hides data-driven blocks
-        document.body.dataset.view = "no-selection";
-
-        const empty = document.getElementById("noSelectionState");
-        const content = document.getElementById("resultsContent");
-
-        // Hide data-driven UI BEFORE showing/animating results (prevents a flash)
-        if (content) {
-          content.hidden = true;
-          content.style.display = "none";
-        }
-        if (empty) {
-          empty.hidden = false;
-          empty.style.display = "block";
-        }
-
-        // Now show the results container
-        showResults(true);
-
-        // Replay the empty-state animation (it may not re-run when toggling display)
-        const card = empty ? empty.querySelector('.noSelectionCard') : null;
-        if (card) {
-          card.style.animation = 'none';
-          void card.offsetHeight; // force reflow
-          card.style.animation = '';
-        }
-
-        scheduleResizeToFit();
-      }
-
-      function hideNoSelection(){
-        delete document.body.dataset.view;
-        const empty = document.getElementById("noSelectionState");
-        const content = document.getElementById("resultsContent");
-        if (empty) {
-          empty.hidden = true;
-          empty.style.display = "none";
-        }
-        if (content) {
-          content.hidden = false;
-          content.style.display = "block";
-        }
-        scheduleResizeToFit();
+      // The ring and the percent inside it. score null = no scan yet.
+      function updateGauge(score, animate = true){
+        const ring = $("healthRing");
+        const value = score == null ? 0 : Math.max(0, Math.min(100, Math.round(Number(score) || 0)));
+        ring.dataset.instant = String(!animate);
+        ring.style.color = score == null ? "" : gaugeColor(value);
+        ring.querySelector('[data-role="active"]').setAttribute("stroke-dasharray", `${value} 100`);
+        $("healthValue").textContent = score == null ? "—" : `${value}%`;
       }
 
       function setScanButtonLoading(loading){
@@ -4173,7 +3838,7 @@
         const cancelBtn = $("scanCancelBtn");
         if (cancelBtn) {
           cancelBtn.disabled = false;
-          cancelBtn.textContent = "Cancel Scan";
+          cancelBtn.textContent = "Cancel scan";
         }
 
         updateScanDisabled();
@@ -4184,6 +3849,7 @@
         const busy = !!state.isScanning || !!autofixState.allActive || !!autofixState.preloadingAll;
         $("scanBtn").disabled = busy;
         $("resetBtn").disabled = busy;
+        $("checksBtn").disabled = busy;
       }
 
       function resetAll(){
@@ -4191,85 +3857,21 @@
         state.activeFilter.clear();
         state.issues = [];
         state.ignoredIssues = [];
-        state.summary = { total: 0, detached: 0, unstyledText: 0, rogueFills: 0, rogueStrokes: 0, ignored: 0 };
+        state.summary = { ...EMPTY_SUMMARY };
         setDataLoading(false);
-        const isNoSelectionView = document.body.dataset.view === "no-selection";
-
-        // Always hide data-driven content immediately on reset (prevents any 1-frame flash)
-        const content = document.getElementById("resultsContent");
-        if (content) {
-          content.hidden = true;
-          content.style.display = "none";
-        }
-
-        // If the empty state is currently active, keep it visible
-        if (isNoSelectionView) {
-          showNoSelection();
-        } else {
-          showResults(false);
-          hideNoSelection();
-        }
+        state.scanCanceled = false;
+        setView("idle");
         setStats(state.summary);
-        updateGauge(0, "—", false);
-        setFiltersActive();
+        updateGauge(null, false);
         updateIgnoredLink();
         renderList();
-        setStatusTitle("Status: idle");
         updateScanDisabled();
-        // Always resize to the *currently visible* content after the UI settles.
-        // If we are hiding results, wait for the fade-out to complete; otherwise fit immediately.
-        const wait = isNoSelectionView ? 120 : 320;
-        scheduleResizeToFit(wait);
-      }
-
-      function setupCollapsibles(){
-        // inline SVGs for chevrons (24x24)
-        const svgUp = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 14l5-5 5 5"/></svg>';
-        const svgDown = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>';
-
-        document.querySelectorAll(".sectionHeader[data-toggle]").forEach(h => {
-          const id = h.getAttribute("data-toggle");
-          const sec = document.getElementById(id);
-
-          bindKeyboardActivate(h, false);
-          if (sec) h.setAttribute("aria-expanded", String(sec.dataset.open !== "false"));
-
-          // ensure icon matches initial open state
-          const icon = h.querySelector('.chev .chevIcon');
-          if (icon && sec) {
-            icon.style.opacity = '1';
-            icon.innerHTML = (sec.dataset.open !== "false") ? svgUp : svgDown;
-          }
-
-          h.addEventListener("click", () => {
-            const id = h.getAttribute("data-toggle");
-            const sec = document.getElementById(id);
-            const open = sec.dataset.open !== "false";
-            sec.dataset.open = open ? "false" : "true";
-            h.setAttribute("aria-expanded", String(!open));
-
-            // fade icon out, swap SVG, fade in
-            const icon = h.querySelector('.chev .chevIcon');
-            if (icon) {
-              icon.style.opacity = '0';
-              window.setTimeout(() => {
-                icon.innerHTML = (sec.dataset.open !== "false") ? svgUp : svgDown;
-                icon.style.opacity = '1';
-              }, 120);
-            }
-            updateIssuesBoxHeight();
-            scheduleIssuesResize();
-            scheduleResizeToFit(280);
-          });
-        });
       }
 
       function setupFilters(){
-        document.querySelectorAll(".statCard[id^='filter']").forEach((el) => bindKeyboardActivate(el, false));
         const applyFilter = () => {
-          setFiltersActive();
+          updateFilterChips();
           renderList();
-          scheduleResizeToFit(80);
         };
         const toggleType = (type) => {
           if (state.activeFilter.has(type)) state.activeFilter.delete(type);
@@ -4279,11 +3881,10 @@
         $("filterAll").onclick = () => {
           state.activeFilter.clear();
           applyFilter();
+          // The button just hid itself: keep keyboard focus in the toolbar.
+          $("sortBtn").focus();
         };
-        $("filterDetached").onclick = () => toggleType("DETACHED_INSTANCE");
-        $("filterText").onclick = () => toggleType("UNSTYLED_TEXT");
-        $("filterFills").onclick = () => toggleType("ROGUE_FILL");
-        $("filterStrokes").onclick = () => toggleType("ROGUE_STROKE");
+        for (const chip of FILTER_CHIPS) $(chip.id).onclick = () => toggleType(chip.type);
       }
 
       const SORT_LABELS = { scan: "Sort", type: "Sort: type", name: "Sort: name" };
@@ -4351,7 +3952,6 @@
             e.preventDefault();
             state.ignoredOpen = !state.ignoredOpen;
             updateIgnoredLink();
-            scheduleResizeToFit(80);
           });
         }
         const restoreAll = $("ignoredRestoreAll");
@@ -4401,8 +4001,9 @@
           name.title = issue.name || "";
           const path = document.createElement("span");
           path.className = "ignoredPath";
-          path.textContent = issue.path || "";
-          path.title = issue.path || "";
+          // Single kept values, not the whole issue: say which.
+          path.textContent = [issue.kept ? `Keeps ${issue.value}` : "", issue.path || ""].filter(Boolean).join(" · ");
+          path.title = path.textContent;
           text.appendChild(name);
           text.appendChild(path);
           const btn = document.createElement("button");
@@ -4429,9 +4030,15 @@
 
       // The fix the row would apply (hand-picked, recommended, or suggested) and how good a match it is.
       function csvSuggestedFix(issue){
-        const kind = issue.type === "ROGUE_FILL" ? "fill" : issue.type === "ROGUE_STROKE" ? "stroke" : issue.type === "UNSTYLED_TEXT" ? "text" : "";
-        if (!kind) return ["", ""];
-        const key = `${issue.id}:${kind}`;
+        if (issue.type === "DETACHED_INSTANCE" || !FIX_KINDS[issue.type]) return ["", ""];
+        const key = issueKeyOf(issue);
+        if (TOKEN_TYPES.has(issue.type)) {
+          const matched = (issue.lines || []).map((line) => ({ line, ...tokenMatch(key, line) })).filter((m) => m.token);
+          return [
+            matched.map((m) => `${m.line.label} → ${m.token.name}${m.applies ? "" : " (nearest)"}`).join("; "),
+            matched.length ? (matched.every((m) => m.token.exact) ? "exact" : "nearest") : "",
+          ];
+        }
         const id = autofixState.selectedByKey[key] || autofixState.recommendedByKey[key] || autofixState.suggestedByKey[key] || "";
         const c = (autofixState.candidatesByKey[key] || []).find((x) => x.id === id);
         if (!c) return ["", ""];
@@ -4500,8 +4107,8 @@
       }
 
       let optionsSaveTimer = null;
-      ["includeChildren","detachedInstances","textWithoutStyle","rogueFills","rogueStrokes","ignoreDocLayers"].forEach(id => {
-        $(id).addEventListener("change", () => {
+      OPTIONS.forEach(({ input }) => {
+        $(input).addEventListener("change", () => {
           updateSwitchUI();
           if (optionsSaveTimer) clearTimeout(optionsSaveTimer);
           optionsSaveTimer = setTimeout(() => {
@@ -4514,12 +4121,11 @@
         $("scanBtn").onclick = () => {
           const options = getOptions();
 
-          setStatusTitle("Status: scanning selection…");
+          $("loadingSub").textContent = "Finding issues and matching variables/styles…";
           setScanButtonLoading(true);
           setDataLoading(true);
           resetAutofixState();
-          hideNoSelection();
-          showResults(true);
+          setView("results");
           updateScanDisabled();
 
         // Send request to plugin host if available (normal behavior)
@@ -4553,6 +4159,7 @@
       };
 
       $("resetBtn").onclick = resetAll;
+      $("checksBtn").onclick = () => setChecksOpen(document.body.dataset.checks !== "open");
 
       window.onmessage = (event) => {
         // If we started a simulated audit, cancel the fallback timer when any
@@ -4565,9 +4172,8 @@
         if (msg.type === "saved-options") {
           const o = msg.options;
           if (o && typeof o === "object") {
-            const map = { scanChildren: "includeChildren", checkDetached: "detachedInstances", checkTextStyles: "textWithoutStyle", checkRogueFills: "rogueFills", checkRogueStrokes: "rogueStrokes", ignoreDocLayers: "ignoreDocLayers" };
-            for (const [field, id] of Object.entries(map)) {
-              if (typeof o[field] === "boolean") $(id).checked = o[field];
+            for (const { field, input } of OPTIONS) {
+              if (typeof o[field] === "boolean") $(input).checked = o[field];
             }
             updateSwitchUI();
           }
@@ -4583,7 +4189,7 @@
           const processed = Number(msg.processed || 0);
           const total = Number(msg.total || 0);
           const name = String(msg.name || "");
-          const sub = document.querySelector(".loadingSub");
+          const sub = $("loadingSub");
           if (sub) {
             const pct = total > 0 ? Math.round((processed / total) * 100) : 0;
             sub.textContent = `Auditing ${processed}/${total} (${pct}%)${name ? ` — ${name}` : ""}`;
@@ -4599,6 +4205,10 @@
             delete autofixState.pendingTimers[key];
           }
           autofixQueue.inFlight.delete(key);
+          if (TOKEN_KINDS.has(parseKey(key).kind)) {
+            receiveTokenLines(key, msg);
+            return;
+          }
           const candidates = Array.isArray(msg.candidates) ? msg.candidates : [];
           const debug = msg.debug || null;
           const libCollections = Number(debug && debug.libraryCollections || 0);
@@ -4664,6 +4274,11 @@
           const ok = !!msg.ok;
           // One node can carry several issues (fill + stroke + text): target the exact row via its key.
           const key = `${id}:${kind}`;
+          // On success "issue:state" follows with whatever is left on the row.
+          if (TOKEN_KINDS.has(kind)) {
+            if (!ok) updateTokenRow(key, undefined, true);
+            return;
+          }
           const fixBtn = document.querySelector(`.fixBtn[data-issue-key="${key}"]`);
           const trigger = document.querySelector(`.fixTrigger[data-issue-key="${key}"]`);
           const row = fixBtn ? fixBtn.closest(".row") : null;
@@ -4698,30 +4313,26 @@
           const processed = Number(msg.processed || 0);
           const resolved = Number(msg.resolved || 0);
           const phase = String(msg.phase || "");
-          setAutofixProgressUI(false, "", 0);
-          if (state.lastStatusSub) {
-            $("statusSubText").textContent = state.lastStatusSub;
-          }
           if (autofixState.baseSummary) {
             const baseScore = typeof autofixState.baseScore === "number" ? autofixState.baseScore : computeHealthScore(autofixState.baseSummary);
             const progressTotal = total > 0 ? total : 0;
             if (progressTotal > 0) {
               const ratio = Math.max(0, Math.min(1, processed / progressTotal));
               const score = Math.round(baseScore + (100 - baseScore) * ratio);
-              updateGauge(score, `${score}%`, false, true);
+              updateGauge(score, false);
             } else {
               const remaining = Math.max(0, Number(autofixState.baseSummary.total || 0) - resolved);
               const tempSummary = { ...autofixState.baseSummary, total: remaining };
               const score = computeHealthScore(tempSummary, true);
-              updateGauge(score, `${score}%`, false, true);
+              updateGauge(score, false);
             }
           }
           if (phase === "start") {
-            setStatusTitle("Auto-fix: preparing fixes…");
+            setStatusTitle("Preparing fixes…");
             setAutofixInline(true, "Auditing for high-confidence fixes...", 0);
           } else {
             const pct = total > 0 ? Math.round((processed / total) * 100) : 0;
-            setStatusTitle("Auto-fix: running");
+            setStatusTitle("Auto-fixing…");
             setAutofixInline(true, `Fixing ${processed}/${total} inconsistencies...`, pct);
           }
           return;
@@ -4745,11 +4356,6 @@
             renderList(true);
           }
           const manual = Number(skipped.lowConfidence || 0) + Number(skipped.mixedText || 0) + Number(skipped.noCandidate || 0) + Number(skipped.conflicts || 0);
-          if (state.scanComplete) {
-            setStatusTitle(msg.canceled ? "Auto-fix: canceled" : "Scan status: completed");
-          } else {
-            setStatusTitle(msg.canceled ? "Auto-fix: canceled" : "Status: idle");
-          }
           clearAutofixUI();
           // Ask host to prune any stale items or fixes already resolved.
           const items = state.issues.map((issue) => ({ id: issue.id, issueType: issue.type }));
@@ -4765,7 +4371,10 @@
           const resolvedSet = new Set(resolvedIds);
           // An ignore is scoped to one issue type: a node can also carry a fill AND a stroke issue.
           const scopedType = ignoredDelta && msg.issueType ? String(msg.issueType) : "";
-          const isTarget = (issue) => resolvedSet.has(String(issue.id)) && (!scopedType || issue.type === scopedType);
+          const resolvedKeys = Array.isArray(msg.resolvedItems) ? new Set(msg.resolvedItems.map((i) => `${i.id}|${i.issueType}`)) : null;
+          const isTarget = (issue) => resolvedKeys
+            ? resolvedKeys.has(`${issue.id}|${issue.type}`)
+            : resolvedSet.has(String(issue.id)) && (!scopedType || issue.type === scopedType);
           const before = state.issues.length;
           if (ignoredDelta) state.ignoredIssues = state.ignoredIssues.concat(state.issues.filter(isTarget));
           state.issues = state.issues.filter((issue) => !isTarget(issue));
@@ -4776,6 +4385,11 @@
             updateIgnoredLink();
             renderList(true);
           }
+          return;
+        }
+
+        if (msg.type === "issue:state") {
+          applyTokenIssueState(msg);
           return;
         }
 
@@ -4808,15 +4422,16 @@
         if (msg.type === "no-selection") {
           setScanButtonLoading(false);
           state.scanComplete = false;
-          showNoSelection();
           // Clear any previous scan data (even though it’s hidden)
           state.issues = [];
           state.ignoredIssues = [];
-          state.summary = { total: 0, detached: 0, unstyledText: 0, rogueFills: 0, rogueStrokes: 0, ignored: 0 };
+          state.summary = { ...EMPTY_SUMMARY };
           state.activeFilter.clear();
           setStats(state.summary);
+          updateGauge(null, false);
+          updateIgnoredLink();
           renderList();
-          setStatusTitle("Status: idle");
+          setView("no-selection");
           return;
         }
 
@@ -4848,7 +4463,7 @@
           state.issues = msg.issues || [];
           state.ignoredIssues = Array.isArray(msg.ignoredIssues) ? msg.ignoredIssues : [];
 
-          const s = msg.summary || { total: 0, detached: 0, unstyledText: 0, rogueFills: 0, rogueStrokes: 0, ignored: 0 };
+          const s = msg.summary || { ...EMPTY_SUMMARY };
           // Preserve any additional summary fields coming from code.ts
           const scannedElements = Number(
             (s.scannedElements ?? s.auditedElements ?? s.totalElements ?? s.elementsAudited ?? msg.scannedElements) || 0
@@ -4863,6 +4478,9 @@
             unstyledText: Number(s.unstyledText || 0),
             rogueFills: Number(s.rogueFills || 0),
             rogueStrokes: Number(s.rogueStrokes || 0),
+            spacing: Number(s.spacing || 0),
+            radius: Number(s.radius || 0),
+            effects: Number(s.effects || 0),
             ignored: Number(s.ignored || 0),
             scannedElements,
             elementsWithIssues,
@@ -4873,19 +4491,15 @@
             detachedSources: Number(s.detachedSources || 0),
           };
 
-          hideNoSelection();
-          showResults(true);
+          setView("results");
 
-          // Update stats, then render list, then resize after layout settles
+          // Next frame, so the finished scan paints before a long list is built.
           requestAnimationFrame(() => {
             setStats(state.summary);
             renderList();
-            requestAnimationFrame(() => scheduleResizeToFit(80));
           });
 
-          setFiltersActive();
           updateIgnoredLink();
-          setStatusTitle(state.scanCanceled ? "Scan status: canceled" : "Scan status: completed");
           if (!autofixState.allActive) {
             clearAutofixUI();
           }
@@ -4940,7 +4554,6 @@
         });
       });
 
-      setupCollapsibles();
       setupFilters();
       setupIssuesToolbar();
       setupOptionCards();
@@ -4948,7 +4561,6 @@
       bindFixDropdownClose();
       bindAutofixQueueScroll();
       updateSwitchUI();
-      setFiltersActive();
       resetAll();
       parent.postMessage({ pluginMessage: { type: "get-saved-options" } }, "*");
 
@@ -4976,10 +4588,6 @@
         });
         scanCancelBtn.dataset.bound = "true";
       }
-
-      window.addEventListener("resize", () => {
-        updateIssuesBoxHeight();
-      });
     </script>
   </body>
 </html>

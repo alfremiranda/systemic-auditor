@@ -20,7 +20,7 @@ function makeNode(props) {
   return n;
 }
 
-function boot({ storage = {}, nodes = {}, selection = [], fetchImpl } = {}) {
+function boot({ storage = {}, nodes = {}, selection = [], fetchImpl, collections = [], numbers = [], effectStyles = [] } = {}) {
   const store = new Map(Object.entries(storage));
   const posted = [];
   const MIXED = Symbol("mixed");
@@ -35,15 +35,16 @@ function boot({ storage = {}, nodes = {}, selection = [], fetchImpl } = {}) {
     },
     currentPage: { id: "p1", name: "Page", selection, children: Object.values(nodes).filter(n => !n.parent) },
     getNodeByIdAsync: async id => nodes[id] || null,
-    getStyleByIdAsync: async () => null,
+    getStyleByIdAsync: async id => effectStyles.find(s => s.id === id) || null,
+    getLocalEffectStylesAsync: async () => effectStyles,
     getLocalTextStylesAsync: async () => [],
     getLocalPaintStylesAsync: async () => [],
     loadFontAsync: async () => {},
     setCurrentPageAsync: async () => {},
     variables: {
-      getLocalVariableCollectionsAsync: async () => [],
-      getLocalVariablesAsync: async () => [],
-      getVariableByIdAsync: async () => null,
+      getLocalVariableCollectionsAsync: async () => collections,
+      getLocalVariablesAsync: async type => (type === "FLOAT" ? numbers : []),
+      getVariableByIdAsync: async id => numbers.find(v => v.id === id) || null,
       getVariableCollectionByIdAsync: async () => null,
       setBoundVariableForPaint: (p) => p,
     },
@@ -321,7 +322,7 @@ const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b }, opacity: 1, vis
   // ---------- 7. Scanner options persistence ----------
   await test("options:save persists (debounced) and get-saved-options reads it back", async () => {
     const b = boot();
-    const opts = { scanChildren: false, checkRogueFills: true, checkRogueStrokes: false, checkDetached: true, checkTextStyles: false, ignoreDocLayers: false };
+    const opts = { scanChildren: false, checkRogueFills: true, checkRogueStrokes: false, checkDetached: true, checkTextStyles: false, ignoreDocLayers: false, checkSpacing: true, checkRadius: false, checkEffects: true };
     await b.send({ type: "options:save", options: opts });
     await tick(400);
     eq(b.store.get("systemic_scanner_options_v1"), opts);
@@ -520,6 +521,238 @@ const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b }, opacity: 1, vis
     eq(off.issues.map(i => i.id).sort(), ["d:t1", "d:t2"]);
     const direct = await runAudit([header], ALL);
     eq(direct.issues.map(i => i.id), ["d:t1"]);
+  });
+
+  // ---------- Spacing, radius and effects ----------
+  const COL = { id: "c1", name: "Size", modes: [{ modeId: "m1", name: "Value" }], defaultModeId: "m1" };
+  // resolveForConsumer returns the value for the consumer's mode, like Figma does.
+  const num = (name, value, scopes = ["GAP"], extra = {}) => Object.assign({
+    id: "V:" + name, name, resolvedType: "FLOAT", scopes, variableCollectionId: "c1", valuesByMode: { m1: value }, remote: false,
+    resolveForConsumer: (n) => ({ value: typeof value === "object" ? value[n.mode || "m1"] : value, resolvedType: "FLOAT" }),
+  }, extra);
+  const SPACE = [num("space/200", 8), num("space/300", 12), num("space/400", 16), num("space/600", 24)];
+  const kid = (id, extra) => makeNode(Object.assign({ id, type: "RECTANGLE" }, extra));
+  const frame = (id, props = {}) => makeNode(Object.assign({
+    id, type: "FRAME", name: "Card", fills: [], strokes: [], effects: [], effectStyleId: "", width: 300, height: 200,
+    layoutMode: "VERTICAL", layoutWrap: "NO_WRAP", primaryAxisAlignItems: "MIN", itemSpacing: 0,
+    paddingTop: 0, paddingRight: 0, paddingBottom: 0, paddingLeft: 0,
+    topLeftRadius: 0, topRightRadius: 0, bottomRightRadius: 0, bottomLeftRadius: 0,
+    boundVariables: {}, children: [kid(id + "a"), kid(id + "b")],
+    setBoundVariable(f, v) { this.boundVariables = Object.assign({}, this.boundVariables, { [f]: { type: "VARIABLE_ALIAS", id: v.id } }); this[f] = v.resolveForConsumer(this).value; },
+    async setEffectStyleIdAsync(sid) { this.effectStyleId = sid; },
+  }, props));
+  const pad = (t, r, b, l) => ({ paddingTop: t, paddingRight: r, paddingBottom: b, paddingLeft: l });
+  const corners = (a, b, c, d) => ({ topLeftRadius: a, topRightRadius: b, bottomRightRadius: c, bottomLeftRadius: d });
+  const shadow = (y, blur, a = 0.25) => ({ type: "DROP_SHADOW", visible: true, color: { r: 0, g: 0, b: 0, a }, offset: { x: 0, y }, radius: blur, spread: 0, blendMode: "NORMAL", boundVariables: {} });
+  const linesOf = (b, node, type) => { const i = b.get("getTokenIssueState")(node, type).issue; return i ? i.lines.map(l => `${l.label} ${l.text}`) : []; };
+
+  await test("spacing: one line per decision (gap, vertical, horizontal, or each side)", async () => {
+    const b = boot();
+    const L = (props) => linesOf(b, frame("s", props), "HARDCODED_SPACING");
+    eq(L({ itemSpacing: 12, ...pad(16, 24, 16, 24) }), ["Gap 12", "Padding ↕ 16", "Padding ↔ 24"]);
+    eq(L(pad(16, 16, 16, 16)), ["Padding 16"]);
+    eq(L(pad(1, 2, 3, 4)), ["Padding top 1", "Padding bottom 3", "Padding left 4", "Padding right 2"]);
+    eq(L(pad(16, 0, 0, 0)), ["Padding top 16"]);
+    eq(L({ layoutWrap: "WRAP", itemSpacing: 8, counterAxisSpacing: 8 }), ["Gap 8"]);
+    eq(L({ layoutWrap: "WRAP", itemSpacing: 8, counterAxisSpacing: 4 }), ["Gap 8", "Wrap gap 4"]);
+    eq(L({ layoutMode: "GRID", gridRowCount: 2, gridColumnCount: 2, gridRowGap: 8, gridColumnGap: 16 }), ["Row gap 8", "Column gap 16"]);
+  });
+
+  await test("spacing: values with no effect, zeros and canvas chrome are not issues", async () => {
+    const b = boot();
+    const L = (props) => linesOf(b, frame("s", props), "HARDCODED_SPACING");
+    eq(L({ layoutMode: "NONE", itemSpacing: 12, ...pad(8, 8, 8, 8) }), []);
+    eq(L({ itemSpacing: 12, primaryAxisAlignItems: "SPACE_BETWEEN" }), []);
+    eq(L({ itemSpacing: 10, children: [kid("only")] }), []);
+    eq(L({ itemSpacing: 10, children: [kid("x"), kid("y", { layoutPositioning: "ABSOLUTE" })] }), []);
+    eq(L({ itemSpacing: -8 }), []);
+    eq(L({ type: "COMPONENT_SET", itemSpacing: 40, ...pad(40, 40, 40, 40) }), []);
+  });
+
+  await test("spacing: bound sides drop out, the hardcoded ones stay", async () => {
+    const b = boot();
+    const bound = (...f) => Object.fromEntries(f.map(k => [k, { type: "VARIABLE_ALIAS", id: "x" }]));
+    eq(linesOf(b, frame("s", { itemSpacing: 12, ...pad(16, 24, 16, 24), boundVariables: bound("itemSpacing", "paddingTop") }), "HARDCODED_SPACING"), ["Padding bottom 16", "Padding ↔ 24"]);
+  });
+
+  await test("radius: equal corners are one line, pairs and single corners are named", async () => {
+    const b = boot();
+    const L = (...c) => linesOf(b, frame("r", corners(...c)), "HARDCODED_RADIUS");
+    eq(L(8, 8, 8, 8), ["Radius 8"]);
+    eq(L(16, 16, 0, 0), ["Radius top 16"]);
+    eq(L(8, 0, 0, 8), ["Radius left 8"]);
+    eq(L(8, 0, 0, 0), ["Radius ↖ 8"]);
+    eq(L(0, 0, 0, 0), []);
+    eq(linesOf(b, frame("cs", { type: "COMPONENT_SET", ...corners(5, 5, 5, 5) }), "HARDCODED_RADIUS"), []);
+    eq(linesOf(b, makeNode({ id: "e", type: "ELLIPSE", cornerRadius: 8 }), "HARDCODED_RADIUS"), []);
+  });
+
+  await test("effects: visible ones without a style or variable", async () => {
+    const b = boot();
+    const L = (props) => linesOf(b, frame("e", props), "UNSTYLED_EFFECT");
+    eq(L({ effects: [shadow(4, 8)] }), ["Drop shadow 0 4 8"]);
+    eq(L({ effects: [{ type: "BACKGROUND_BLUR", visible: true, radius: 12 }] }), ["Backdrop blur 12"]);
+    eq(L({ effects: [shadow(4, 8), shadow(1, 2)] }), ["2 shadows "]);
+    eq(L({ effects: [shadow(4, 8)], effectStyleId: "S:1" }), []);
+    eq(L({ effects: [Object.assign(shadow(4, 8), { visible: false })] }), []);
+    eq(L({ effects: [Object.assign(shadow(4, 8), { boundVariables: { radius: { type: "VARIABLE_ALIAS", id: "x" } } })] }), []);
+  });
+
+  await test("a scan counts the three checks separately, and each can be switched off", async () => {
+    const f = frame("a", { itemSpacing: 12, ...corners(8, 8, 8, 8), effects: [shadow(4, 8)] });
+    const b = boot({ nodes: { a: f } });
+    const run = b.get("runAudit");
+    const on = await run([f], ALL);
+    eq(on.issues.map(i => i.type), ["HARDCODED_SPACING", "HARDCODED_RADIUS", "UNSTYLED_EFFECT"]);
+    eq([on.summary.spacing, on.summary.radius, on.summary.effects, on.summary.elementsWithIssues], [1, 1, 1, 1]);
+    assert.strictEqual(on.issues[0].value, "Gap 12");
+    const off = await run([f], Object.assign({}, ALL, { checkSpacing: false, checkRadius: false, checkEffects: false }));
+    assert.strictEqual(off.summary.total, 0);
+  });
+
+  const candidatesFor = async (b, id, kind) => {
+    b.posted.length = 0;
+    await b.send({ type: "autofix:candidates", id, kind, key: `${id}:${kind}` });
+    return b.posted.find(m => m.type === "autofix:candidates").lines;
+  };
+
+  await test("matching: exact tokens per line; an off-scale value gets the nearest below and above", async () => {
+    const f = frame("m", { itemSpacing: 12, ...pad(14, 24, 14, 24) });
+    const b = boot({ nodes: { m: f }, collections: [COL], numbers: SPACE });
+    const lines = await candidatesFor(b, "m", "spacing");
+    eq(lines.map(l => l.candidates.map(c => `${c.name} ${c.exact ? "exact" : c.delta}`)), [["space/300 exact"], ["space/300 −2", "space/400 +2"], ["space/600 exact"]]);
+  });
+
+  await test("matching: only tokens meant for the property are offered", async () => {
+    const f = frame("m", { itemSpacing: 16, ...corners(16, 16, 16, 16) });
+    const numbers = [
+      num("font/size/16", 16, ["ALL_SCOPES"]), num("radius/16", 16, ["ALL_SCOPES"]), num("size/16", 16, ["ALL_SCOPES"]), num("icon/sm", 16, ["WIDTH_HEIGHT"]),
+      num("primitive/16", 16, []), num("_space/16", 16), num("padding/card", 16), num("gap/card", 16),
+    ];
+    const b = boot({ nodes: { m: f }, collections: [COL], numbers });
+    eq((await candidatesFor(b, "m", "spacing"))[0].candidates.map(c => c.name), ["gap/card", "padding/card", "size/16"]);
+    eq((await candidatesFor(b, "m", "radius"))[0].candidates.map(c => c.name), ["radius/16", "size/16"]);
+  });
+
+  await test("matching follows the layer's variable mode", async () => {
+    const f = frame("m", { itemSpacing: 8, mode: "compact" });
+    const b = boot({ nodes: { m: f }, collections: [COL], numbers: [num("space/md", { m1: 16, compact: 8 }), num("space/sm", { m1: 8, compact: 4 })] });
+    eq((await candidatesFor(b, "m", "spacing"))[0].candidates.map(c => c.name), ["space/md"]);
+  });
+
+  await test("a fully round radius matches the full token whatever the number; 60 isn't offered 999", async () => {
+    const numbers = [num("radius/48", 48, ["CORNER_RADIUS"]), num("radius/full", 999, ["CORNER_RADIUS"])];
+    const pill = frame("p", { height: 40, ...corners(1000, 1000, 1000, 1000) });
+    const imported = frame("i", { height: 40, ...corners(33554400, 33554400, 33554400, 33554400) });
+    const big = frame("q", { width: 600, height: 600, ...corners(60, 60, 60, 60) });
+    const b = boot({ nodes: { p: pill, q: big, i: imported }, collections: [COL], numbers });
+    eq((await candidatesFor(b, "p", "radius"))[0].candidates.map(c => c.name + c.exact), ["radius/fulltrue"]);
+    const [line] = await candidatesFor(b, "i", "radius");
+    eq([line.text, line.candidates.map(c => c.name)], ["Full", ["radius/full"]]);
+    eq((await candidatesFor(b, "q", "radius"))[0].candidates.map(c => c.name), ["radius/48"]);
+  });
+
+  await test("effects match a style exactly, or offer the closest of the same kind", async () => {
+    const styles = [
+      { id: "S:1", name: "elevation/1", type: "EFFECT", effects: [shadow(1, 2)] },
+      { id: "S:3", name: "elevation/3", type: "EFFECT", effects: [shadow(4, 8)] },
+      { id: "S:b", name: "blur/12", type: "EFFECT", effects: [{ type: "LAYER_BLUR", visible: true, radius: 12 }] },
+    ];
+    const a = frame("a", { effects: [shadow(4, 8)] });
+    const c = frame("c", { effects: [shadow(4, 10)] });
+    const b = boot({ nodes: { a, c }, effectStyles: styles });
+    eq((await candidatesFor(b, "a", "effect"))[0].candidates.map(x => x.name + ":" + x.exact), ["elevation/3:true"]);
+    eq((await candidatesFor(b, "c", "effect"))[0].candidates.map(x => x.name + ":" + x.exact), ["elevation/3:false", "elevation/1:false"]);
+    await b.send({ type: "autofix:apply", id: "a", issueType: "UNSTYLED_EFFECT", kind: "effect", bindings: [{ line: "effects", text: "0 4 8", candidateId: "effectstyle:S:3" }] });
+    assert.strictEqual(a.effectStyleId, "S:3");
+  });
+
+  await test("Fix binds the chosen lines on every side they cover and reports what's left", async () => {
+    const f = frame("x", { itemSpacing: 12, ...pad(14, 24, 14, 24) });
+    const b = boot({ nodes: { x: f }, collections: [COL], numbers: SPACE });
+    await b.send({ type: "autofix:apply", id: "x", issueType: "HARDCODED_SPACING", kind: "spacing", bindings: [
+      { line: "itemSpacing", text: "12", candidateId: "V:space/300" },
+      { line: "paddingLeft+paddingRight", text: "24", candidateId: "V:space/600" },
+    ] });
+    eq(Object.keys(f.boundVariables), ["itemSpacing", "paddingLeft", "paddingRight"]);
+    const r = b.posted.find(m => m.type === "autofix:result");
+    eq([r.ok, r.kind, r.issueType], [true, "spacing", "HARDCODED_SPACING"]);
+    eq(b.posted.find(m => m.type === "issue:state").issue.lines.map(l => l.label), ["Padding ↕"]);
+  });
+
+  await test("a value edited since the scan is not bound", async () => {
+    const f = frame("x", { itemSpacing: 20 });
+    const b = boot({ nodes: { x: f }, collections: [COL], numbers: SPACE });
+    const r = await b.get("applyAutofixItem")({ id: "x", issueType: "HARDCODED_SPACING", kind: "spacing", candidateId: "", bindings: [{ line: "itemSpacing", text: "12", candidateId: "V:space/300" }] });
+    assert.strictEqual(r.ok, false);
+    assert.ok(/changed since the scan/.test(r.error), r.error);
+    eq([f.itemSpacing, f.boundVariables], [20, {}]);
+  });
+
+  await test("'Keep 14' ignores that value only, comes back when it changes, and can be restored", async () => {
+    const f = frame("k", { itemSpacing: 12, ...pad(14, 24, 14, 24) });
+    const b = boot({ nodes: { k: f } });
+    const state = () => b.posted.filter(m => m.type === "issue:state").pop();
+    await b.send({ type: "issue:keep", id: "k", issueType: "HARDCODED_SPACING", line: "paddingTop+paddingBottom" });
+    eq(state().issue.lines.map(l => l.label), ["Gap", "Padding ↔"]);
+    eq([state().ignoredIssue.kept, state().ignoredIssue.value], [true, "Padding ↕ 14"]);
+    const { summary } = await b.get("runAudit")([f], ALL);
+    eq([summary.spacing, summary.ignored], [1, 1]);
+    f.paddingTop = 20;
+    eq(linesOf(b, f, "HARDCODED_SPACING"), ["Gap 12", "Padding top 20", "Padding ↔ 24"]);
+    f.paddingTop = 14;
+    await b.send({ type: "issue:unignore", id: "k", issueType: "HARDCODED_SPACING" });
+    eq([state().issue.lines.length, state().ignoredIssue], [3, null]);
+  });
+
+  await test("ignoring a whole token issue covers all its lines; validate tells one node's issues apart", async () => {
+    const f = frame("i", { itemSpacing: 12, ...corners(8, 8, 8, 8) });
+    const b = boot({ nodes: { i: f } });
+    await b.send({ type: "issue:ignore", id: "i", issueType: "HARDCODED_SPACING" });
+    const st = b.posted.find(m => m.type === "issue:state");
+    eq([st.issue, st.ignoredIssue.value], [null, "Gap 12"]);
+    await b.send({ type: "issues:validate", items: [{ id: "i", issueType: "HARDCODED_SPACING" }, { id: "i", issueType: "HARDCODED_RADIUS" }] });
+    eq(b.posted.find(m => m.type === "issues:resolved").resolvedItems, [{ id: "i", issueType: "HARDCODED_SPACING" }]);
+  });
+
+  await test("library numbers are imported apart from colors, skipping typography", async () => {
+    const f = frame("l", { itemSpacing: 12 });
+    const b = boot({ nodes: { l: f } });
+    const imported = [];
+    b.figma.teamLibrary = {
+      getAvailableLibraryVariableCollectionsAsync: async () => [{ key: "lib" }],
+      getVariablesInLibraryCollectionAsync: async () => [
+        { key: "space/300", name: "space/300", resolvedType: "FLOAT" }, { key: "font/size/12", name: "font/size/12", resolvedType: "FLOAT" }, { key: "brand", name: "brand", resolvedType: "COLOR" },
+      ],
+    };
+    b.figma.variables.importVariableByKeyAsync = async k => { imported.push(k); return num(k, 12, ["GAP"], { remote: true }); };
+    const lines = await candidatesFor(b, "l", "spacing");
+    eq(lines[0].candidates.map(c => [c.name, c.library]), [["space/300", true]]);
+    eq(imported, ["space/300"]);
+  });
+
+  await test("library variables import in parallel batches; one failure doesn't lose the rest", async () => {
+    const f = frame("p", { itemSpacing: 12 });
+    const b = boot({ nodes: { p: f } });
+    let running = 0, peak = 0;
+    const keys = Array.from({ length: 90 }, (_, i) => "space/" + i);
+    b.figma.teamLibrary = {
+      getAvailableLibraryVariableCollectionsAsync: async () => [{ key: "broken" }, { key: "lib" }],
+      getVariablesInLibraryCollectionAsync: async k => {
+        if (k === "broken") throw new Error("no access");
+        return keys.map(key => ({ key, name: key, resolvedType: "FLOAT" }));
+      },
+    };
+    b.figma.variables.importVariableByKeyAsync = async k => {
+      peak = Math.max(peak, ++running);
+      await new Promise(r => setTimeout(r, 2));
+      running--;
+      if (k === "space/3") throw new Error("deleted");
+      return num(k, Number(k.split("/")[1]), ["GAP"], { remote: true });
+    };
+    const lines = await candidatesFor(b, "p", "spacing");
+    eq(lines[0].candidates.map(c => c.name), ["space/12"]);
+    eq([peak, b.get("numberVariables").library.size, b.get("numberVariables").importErrors], [40, 89, 2]);
   });
 
   for (const [s, n] of results) console.log(s.padEnd(5), n);

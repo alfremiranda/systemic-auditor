@@ -1,5 +1,5 @@
 <!doctype html><html><head><meta charset="utf-8"><title>harness10</title>
-<style>body{margin:0;background:#222}iframe{border:0;width:440px;height:900px;background:#000;display:block}</style></head>
+<style>body{margin:0;background:#222}iframe{border:0;width:440px;height:540px;background:#000;display:block}</style></head>
 <body><iframe id="f"></iframe>
 <script>
 const log = [];
@@ -30,6 +30,13 @@ window.addEventListener("message", (e) => {
   } else if (m.type === "autofix:candidates") {
     const r = sc.candidates ? sc.candidates(m) : { candidates: [], recommendedId: null };
     setTimeout(() => send(Object.assign({ type: "autofix:candidates", key: m.key }, r)), 2);
+  } else if (sc.tokenState && (m.type === "issue:keep" || ((m.type === "autofix:apply" || m.type === "issue:ignore" || m.type === "issue:unignore") && TOKEN_TYPES.includes(m.issueType)))) {
+    // Spacing/radius/effect issues answer with the layer's current state instead of a plain "resolved".
+    const reply = sc.tokenState(m);
+    setTimeout(() => {
+      if (m.type === "autofix:apply") send({ type: "autofix:result", id: m.id, issueType: m.issueType, kind: m.kind, ok: reply.ok !== false, error: reply.error });
+      send(Object.assign({ type: "issue:state", id: m.id, issueType: m.issueType, issue: null, ignoredIssue: null }, reply));
+    }, 2);
   } else if (m.type === "issue:ignore") {
     setTimeout(() => send({ type: "issues:resolved", resolvedIds: [m.id], ignoredDelta: 1, issueType: m.issueType }), 2);
   } else if (m.type === "issue:unignore") {
@@ -60,8 +67,15 @@ const proOn = async () => {}; // everything is free now; kept so older sections 
 const scan = async (wait = 300) => { $("scanBtn").click(); await sleep(wait); };
 const waitFor = async (fn, ms = 4000) => { const t = Date.now(); while (Date.now() - t < ms) { if (fn()) return true; await sleep(25); } return false; };
 const sent = t => log.filter(m => m.type === t);
+const TOKEN_TYPES = ["HARDCODED_SPACING", "HARDCODED_RADIUS", "UNSTYLED_EFFECT"];
+const ln = (key, label, text) => ({ key, label, text });
+const mkToken = (id, type, name, lines, extra) => Object.assign(mkIssue(id, type, name), { lines, value: lines.map(l => l.label + " " + l.text).join("; ") }, extra);
+const tok = (name, text, delta = "") => ({ id: "V:" + name, name, collectionName: "Size", text, delta, exact: !delta });
 const mkIssue = (id, type, name) => ({ id, type, name: name || type, path: "Frame / " + (name || type) });
 const rec = (id, name) => ({ candidates: [{ id: "V:" + id, name: name || "color/brand", displayName: "Colors / " + (name || "color/brand"), color: "rgba(1,2,3,1)", deltaE: 0.5, score: 3, source: "variable" }], recommendedId: "V:" + id, locked: false, debug: { libraryCollections: 0, libraryVariables: 0 } });
+
+const pressed = id => $(id).getAttribute("aria-pressed") === "true";
+const shown = el => !!el && el.getClientRects().length > 0;
 
 window.T = {};
 const results = [];
@@ -79,12 +93,13 @@ T.all = async function () {
     await scan();
     $("filterFills").click(); await sleep(30);
     $("filterStrokes").click(); await sleep(30);
-    check("Fills + Strokes can both be active", $("filterFills").dataset.active === "true" && $("filterStrokes").dataset.active === "true" && $("filterAll").dataset.active === "false", JSON.stringify({fills:$("filterFills").dataset.active, strokes:$("filterStrokes").dataset.active, all:$("filterAll").dataset.active}));
-    check("aria-pressed matches dataset.active independently", $("filterFills").getAttribute("aria-pressed") === "true" && $("filterText").getAttribute("aria-pressed") === "false", "");
+    check("Fills + Strokes can both be active", pressed("filterFills") && pressed("filterStrokes") && !$("filterAll").hidden, "");
+    check("chips that weren't clicked stay unpressed", !pressed("filterText") && !pressed("filterDetached"), "");
+    check("the toolbar says how many are shown", $("shownCount").textContent === "2 of 3", $("shownCount").textContent);
     check("list shows only the 2 active-type issues", D().querySelectorAll("#list .row").length === 2, "rows=" + D().querySelectorAll("#list .row").length);
     $("filterAll").click(); await sleep(30);
-    check("clicking All clears the set", $("filterFills").dataset.active === "false" && $("filterAll").dataset.active === "true", "");
-    check("All shows every issue again", D().querySelectorAll("#list .row").length === 3, "");
+    check("Show all clears the filters and hides itself", !pressed("filterFills") && !pressed("filterStrokes") && $("filterAll").hidden, "");
+    check("Show all brings every issue back", D().querySelectorAll("#list .row").length === 3, "");
   });
 
   await section("2. Sort modes", async () => {
@@ -142,7 +157,7 @@ T.all = async function () {
     Q("#ignoredList .ignoredRestore").click();
     await waitFor(() => rowCount() === 3);
     check("Restore puts the issue back, hides toggle + panel, posts issue:unignore", rowCount() === 3 && sent("issue:unignore").length === 1 && $("ignoredLink").style.display === "none" && $("ignoredPanel").hidden === true, "rows=" + rowCount());
-    check("stat cards reflect the restored issue (2 fills, 1 stroke)", $("statFills").textContent === "2" && $("statStrokes").textContent === "1", $("statFills").textContent + "/" + $("statStrokes").textContent);
+    check("filter chips reflect the restored issue (2 fills, 1 stroke)", $("statFills").textContent === "2" && $("statStrokes").textContent === "1", $("statFills").textContent + "/" + $("statStrokes").textContent);
 
     // Restore-all path: panel populated straight from the scan's ignoredIssues, then re-scan on restore all.
     scenario.ignoredIssues = [mkIssue("4:3","UNSTYLED_TEXT","Title"), mkIssue("4:4","ROGUE_STROKE","Divider")];
@@ -154,9 +169,11 @@ T.all = async function () {
     $("ignoredLink").click();
     await sleep(30);
     check("panel lists both ignored issues", D().querySelectorAll("#ignoredList .ignoredRow").length === 2, "");
+    check("with only ignored issues left, no empty list, sort or select", ["issuesBox", "sortBtnWrap", "selectAllWrap"].every(i => $(i).offsetParent === null) && $("exportBtn").offsetParent !== null, "");
     $("ignoredRestoreAll").click();
     await waitFor(() => rowCount() === 2);
     check("Restore all re-scans and brings everything back", rowCount() === 2 && sent("issue:unignoreAll").length === 1 && $("ignoredLink").style.display === "none", "rows=" + rowCount());
+    check("and the list comes back with them", $("issuesBox").offsetParent !== null && $("sortBtnWrap").offsetParent !== null, "");
   });
 
   await section("4b. Restore of a deleted layer", async () => {
@@ -206,21 +223,32 @@ T.all = async function () {
     check("export triggers the (stubbed) anchor click without a real download", W().eval("window.__anchorClicked") === true, "");
   });
 
-  await section("8. Health Score tooltip", async () => {
+  await section("8. Summary card: score, coverage and the info tooltip", async () => {
     await load(); await proOn();
-    scenario = { issues: [], summary: { total: 0, scannedElements: 5, elementsWithIssues: 0, ignored: 0 } };
+    scenario = { issues: [mkIssue("8:1","ROGUE_FILL")], summary: { total: 1, rogueFills: 1, scannedElements: 4, elementsWithIssues: 1, ignored: 0 } };
     await scan();
-    $("healthInfoBtn").focus();
+    check("title counts the issues", $("statusTitle").textContent === "1 issue", $("statusTitle").textContent);
+    check("detail says coverage and health", $("statusSubText").textContent === "on 1 of 4 elements · 75% healthy", $("statusSubText").textContent);
+    check("the ring shows the same score", $("healthValue").textContent === "75%" && Q('#healthRing [data-role="active"]').getAttribute("stroke-dasharray") === "75 100", $("healthValue").textContent);
+    $("scanInfoBtn").focus();
     await sleep(400);
-    const after = W().getComputedStyle(Q("#healthLabelWrap .tooltip")).opacity;
-    check("health info tooltip becomes visible on focus", after === "1", "after=" + after);
-    check("tooltip explains the formula", /audited elements/.test(Q("#healthLabelWrap .tooltip").textContent), Q("#healthLabelWrap .tooltip").textContent);
+    const after = W().getComputedStyle($("scanNotes")).opacity;
+    check("info tooltip becomes visible on focus", after === "1", "after=" + after);
+    check("tooltip explains the formula", /audited elements/.test($("scanNotes").textContent), $("scanNotes").textContent);
+
+    await load(undefined, { issues: [], summary: { total: 0, scannedElements: 5, elementsWithIssues: 0, ignored: 0 } });
+    await scan();
+    check("a clean scan says so and hides the list", $("statusTitle").textContent === "No issues" && $("statusSubText").textContent === "5 elements checked · 100% healthy" && !shown($("list")), $("statusTitle").textContent + " / " + $("statusSubText").textContent);
+    await load(undefined, { issues: [], ignoredIssues: [mkIssue("8:2","ROGUE_FILL")] });
+    await scan();
+    check("with only ignored issues left, they can still be reached", shown($("ignoredLink")), "");
   });
 
   await section("9. Scanner options persistence", async () => {
     await load(undefined, { savedOptions: { scanChildren: false, checkRogueFills: true, checkRogueStrokes: false, checkDetached: true, checkTextStyles: false } });
     await sleep(200);
     check("saved options are applied to checkboxes on load", $("includeChildren").checked === false && $("rogueStrokes").checked === false && $("detachedInstances").checked === true, JSON.stringify({inc: $("includeChildren").checked, strokes: $("rogueStrokes").checked, det: $("detachedInstances").checked}));
+    check("the checks count follows the saved options", $("checksCount").textContent === "6 of 9 on" && $("checksBtnLabel").textContent === "6 checks", $("checksCount").textContent + " / " + $("checksBtnLabel").textContent);
     log.length = 0;
     $("rogueFills").checked = false;
     $("rogueFills").dispatchEvent(new Event("change", { bubbles: true }));
@@ -229,7 +257,7 @@ T.all = async function () {
     check("changing a checkbox sends options:save (debounced)", saved && saved.options.checkRogueFills === false, saved && JSON.stringify(saved.options));
   });
 
-  await section("10. Regressions: collapse, sort menu, matching queue", async () => {
+  await section("10. Regressions: sort menu survives a resize", async () => {
     await load(); await proOn();
     scenario = { issues: [mkIssue("10:1","ROGUE_FILL"), mkIssue("10:2","UNSTYLED_TEXT")], candidates: (m) => rec(m.id) };
     await scan(500);
@@ -242,10 +270,6 @@ T.all = async function () {
     check("sort menu opens", opened, "");
     check("sort menu stays open across a resize event", $("sortMenu").classList.contains("isOpen"), "");
     $("sortBtn").click();
-    // collapsing "Issues found" must collapse the toolbar with it
-    Q('[data-toggle="secIssues"]').click();
-    await sleep(100);
-    check("collapsing Issues found hides the toolbar", W().getComputedStyle($("issuesToolbar")).visibility === "hidden" && $("secIssues").querySelector(".sectionBody").getBoundingClientRect().height === 0, "");
   });
 
   await section("11. Regression: stuck-importing rows must not starve the matching queue", async () => {
@@ -304,7 +328,7 @@ T.all = async function () {
       candidates: (m) => m.kind === "text" ? (m.id === footer.id ? fromMain(m.id) : { candidates: [], recommendedId: null }) : rec(m.id),
     };
     await scan(300);
-    check("status line says issues on elements when one element has two issues", $("statusSubText").textContent === "4 issues on 3 of 10 audited elements.", $("statusSubText").textContent);
+    check("status line says issues on elements when one element has two issues", $("statusTitle").textContent === "4 issues" && $("statusSubText").textContent === "on 3 of 10 elements · 70% healthy", $("statusSubText").textContent);
 
     const footerKey = `${footer.id}:text`;
     await waitFor(() => (Q(`.fixDropdown[data-issue-key="${footerKey}"]`) || {}).dataset?.value === "textstyle:S:body-strong", 3000);
@@ -364,8 +388,8 @@ T.all = async function () {
       groups[0] && /3 frames detached from a library that isn't available in this file · 2 more nested inside them/.test(groups[0].textContent), groups[0] && groups[0].textContent);
     check("the group sits where its first frame was found (scan order kept)", QA("#list > .row")[0] === groups[0] && QA("#list > .row")[1].dataset.issueId === "14:t", QA("#list > .row").map(r => r.dataset.issueId || r.dataset.groupKey).join(","));
     check("a source with one frame stays a plain row", !!Q('.row[data-issue-id="14:9"]:not(.groupMember)'), "");
-    check("an info button explains what's counted and what isn't", $("scanInfoWrap").hidden === false &&
-      $("scanNotes").textContent === "4 detached frames from 2 source components, with 2 more detached frames inside them.\nNot counted: 15 gradients (variables can't store gradients), 1 documentation layer.", $("scanNotes").textContent);
+    check("the info button explains what's counted and what isn't",
+      $("scanNotes").textContent === "4 detached frames from 2 source components, with 2 more detached frames inside them.\nNot counted: 15 gradients (variables can't store gradients), 1 documentation layer.\nHealthy = (audited elements − elements with issues) ÷ audited elements.", $("scanNotes").textContent);
     check("the explanation is a tooltip: hidden until hover or focus", W().getComputedStyle($("scanNotes")).opacity === "0", W().getComputedStyle($("scanNotes")).opacity);
     $("scanInfoBtn").focus();
     check("keyboard focus reveals it", W().getComputedStyle($("scanNotes")).opacity === "1", W().getComputedStyle($("scanNotes")).opacity);
@@ -403,7 +427,7 @@ T.all = async function () {
     await waitFor(() => QA("#list > .row").length > 0, 3000);
     check("only the first 200 rows are rendered", QA("#list > .row").length === 200, QA("#list > .row").length);
     check("a Show more button says what's left", $("showMoreBtn") && $("showMoreBtn").textContent === "Show 200 more · 250 not shown", $("showMoreBtn") && $("showMoreBtn").textContent);
-    check("the total still counts every issue", $("statTotal").textContent === "450", $("statTotal").textContent);
+    check("the total still counts every issue", $("statusTitle").textContent === "450 issues", $("statusTitle").textContent);
     $("showMoreBtn").click(); await sleep(200);
     check("Show more renders the next page", QA("#list > .row").length === 400 && $("showMoreBtn").textContent === "Show 50 more · 50 not shown", QA("#list > .row").length);
     $("showMoreBtn").click(); await sleep(200);
@@ -412,6 +436,156 @@ T.all = async function () {
     check("refreshing 450 rows stays fast (no per-row document search)", ms < 300, Math.round(ms) + "ms");
     await scan(400);
     check("a new scan starts from the first page again", QA("#list > .row").length === 200, QA("#list > .row").length);
+  });
+
+  await section("16. Compact layout: views, and the panel never moves on its own", async () => {
+    const many = Array.from({ length: 40 }, (_, i) => mkIssue("16:" + i, i % 2 ? "ROGUE_FILL" : "UNSTYLED_TEXT", "Layer " + i));
+    const summary = { total: 40, unstyledText: 20, rogueFills: 20, rogueStrokes: 0, detached: 0, ignored: 0, scannedElements: 100, elementsWithIssues: 40 };
+    F.style.width = "440px"; F.style.height = "540px";
+    await load(undefined, { issues: many, summary, candidates: (m) => rec(m.id) });
+    check("before a scan the checks show, not the results", shown($("checksPanel")) && shown($("checksHint")) && !shown($("results")) && !shown($("checksBtn")), "");
+    check("all the checks fit the default window without scrolling", Q(".content").scrollHeight <= Q(".content").clientHeight, Q(".content").scrollHeight + "/" + Q(".content").clientHeight);
+    await scan(60);
+    check("after a scan the results replace the checks", !shown($("checksPanel")) && shown($("results")) && shown($("checksBtn")), "");
+    check("types without issues have no chip", shown($("filterText")) && shown($("filterFills")) && !shown($("filterStrokes")) && !shown($("filterDetached")), "");
+    const content = Q(".content"), list = $("list"), fixAll = $("autofixAllBtn");
+    check("at 440x540 the panel itself doesn't scroll, the list does", content.scrollHeight <= content.clientHeight && list.scrollHeight > list.clientHeight, content.scrollHeight + "/" + content.clientHeight + ", list " + list.scrollHeight + "/" + list.clientHeight);
+    const inView = () => { const r = fixAll.getBoundingClientRect(); return r.top >= 0 && r.bottom <= W().innerHeight; };
+    check("Fix all is in view without scrolling", inView(), JSON.stringify(fixAll.getBoundingClientRect()));
+    list.scrollTop = 300;
+    await sleep(900);
+    check("the list stays where the user scrolled it while matches come in", list.scrollTop === 300, list.scrollTop);
+    check("the window is never resized by the UI", sent("resize").length === 0, JSON.stringify(sent("resize")));
+
+    list.scrollTop = 0;
+    const trig = Q(".fixTrigger:not(:disabled)");
+    trig.click(); await sleep(60);
+    check("a short match menu opens below its row, not over the layer's name", Q(".fixMenu.isOpen") && Q(".fixMenu.isOpen").getBoundingClientRect().top > trig.getBoundingClientRect().bottom, "");
+    trig.click(); await sleep(30);
+
+    $("checksBtn").click();
+    check("the checks button swaps the results for the checks", shown($("checksPanel")) && !shown($("results")) && $("checksBtn").getAttribute("aria-expanded") === "true", "");
+    $("checksBtn").click();
+    check("and back", !shown($("checksPanel")) && shown($("results")) && $("checksBtn").getAttribute("aria-expanded") === "false", "");
+
+    F.style.width = "360px"; F.style.height = "360px"; await sleep(50);
+    content.scrollTop = 60; await sleep(50);
+    check("at the smallest window the panel scrolls, sideways never, and Fix all stays in view", content.scrollHeight > content.clientHeight && content.scrollWidth <= content.clientWidth && inView(), JSON.stringify([content.scrollHeight, content.clientHeight, content.scrollWidth, content.clientWidth]));
+    await sleep(600);
+    check("and keeps its scroll position", content.scrollTop === 60, content.scrollTop);
+    F.style.width = "440px"; F.style.height = "540px";
+
+    $("resetBtn").click(); await sleep(50);
+    check("Reset goes back to the checks", shown($("checksPanel")) && !shown($("results")), "");
+    send({ type: "no-selection" }); await sleep(50);
+    check("scanning with nothing selected says so next to the checks", shown($("noSelectionState")) && shown($("checksPanel")) && !shown($("checksHint")) && !shown($("results")), "");
+  });
+
+  await section("17. Spacing, radius and effect rows", async () => {
+    const GAP = ln("itemSpacing", "Gap", "12"), PADV = ln("paddingTop+paddingBottom", "Padding ↕", "14"), PADH = ln("paddingLeft+paddingRight", "Padding ↔", "24");
+    const card = (lines, extra) => mkToken("17:1", "HARDCODED_SPACING", "Card / Default", lines, extra);
+    const replies = {
+      "17:1:spacing": [
+        { key: GAP.key, text: "12", candidates: [tok("space/300", "12"), tok("gap/md", "12")] },
+        { key: PADV.key, text: "14", candidates: [tok("space/300", "12", "−2"), tok("space/400", "16", "+2")] },
+        { key: PADH.key, text: "24", candidates: [tok("space/600", "24"), { ...tok("space/600", "24"), id: "L:space/600", library: true }] },
+      ],
+      "17:2:radius": [{ key: "r", text: "8", candidates: [tok("radius/md", "8")] }],
+      "17:3:effect": [{ key: "effects", text: "0 4 8", candidates: [] }],
+      "17:4:spacing": [{ key: "itemSpacing", text: "13", candidates: [tok("space/300", "12", "−1")] }],
+    };
+    const issues = () => [
+      card([GAP, PADV, PADH]),
+      mkToken("17:2", "HARDCODED_RADIUS", "Input", [ln("r", "Radius", "8")]),
+      mkToken("17:3", "UNSTYLED_EFFECT", "Modal", [ln("effects", "Drop shadow", "0 4 8")]),
+      mkToken("17:4", "HARDCODED_SPACING", "Off scale", [ln("itemSpacing", "Gap", "13")]),
+    ];
+    const sc = (extra) => Object.assign({ issues: issues(), summary: { total: 4, spacing: 2, radius: 1, effects: 1, scannedElements: 10, elementsWithIssues: 4, ignored: 0 }, candidates: (m) => ({ lines: replies[m.key] }) }, extra);
+    const row = (id) => Q(`.row[data-issue-id="${id}"]`);
+    const boxes = (id) => Array.from(row(id).querySelectorAll(".tokenBox"));
+    const fix = (id) => row(id).querySelector(".fixBtn");
+    const ready = () => waitFor(() => QA('.tokenBox[data-match="loading"]').length === 0 && QA(".tokenBox").length === 6);
+
+    // Height before and after the match arrives.
+    await load(undefined, sc({ candidates: () => ({ lines: [] }) }));
+    ev("rebuildAutofixQueue = () => {}");
+    await scan(200);
+    const loadingH = row("17:1").getBoundingClientRect().height;
+    check("a row says it's matching and Fix waits", boxes("17:1")[0].textContent === "Matching…" && fix("17:1").disabled, boxes("17:1")[0].textContent);
+
+    const ring = (box) => W().getComputedStyle(box, "::before");
+    check("each value shows a spinner while it's matching", boxes("17:1").every(b => ring(b).width === "12px" && ring(b).borderTopStyle === "solid"), ring(boxes("17:1")[0]).width);
+
+    await load(undefined, sc());
+    await scan(200); await ready();
+    check("the spinner goes once matched", QA(".tokenBox").every(b => ring(b).content === "none"), "");
+    check("the row keeps its height when the match arrives", row("17:1").getBoundingClientRect().height === loadingH, row("17:1").getBoundingClientRect().height + " vs " + loadingH);
+    check("the three chips count their issues", $("statSpacing").textContent === "2" && $("statRadius").textContent === "1" && $("statEffects").textContent === "1" && shown($("filterEffects")), "");
+    check("one line per value, with its label and number", row("17:1").querySelectorAll(".tokenLine").length === 3 && row("17:1").querySelectorAll(".tokenLabel")[1].textContent === "Padding ↕" && row("17:1").querySelectorAll(".tokenValue")[1].textContent === "14", "");
+    check("exact is lime, nearest is amber, nothing close is neutral", boxes("17:1").map(b => b.dataset.match).join() === "exact,near,exact" && boxes("17:3")[0].dataset.match === "none", boxes("17:1").map(b => b.dataset.match).join());
+    check("arrows line up", new Set(Array.from(row("17:1").querySelectorAll(".tokenArrow")).map(a => Math.round(a.getBoundingClientRect().left))).size === 1, "");
+    check("Fix counts only what it will bind", fix("17:1").textContent === "Fix 2" && fix("17:2").textContent === "Fix" && !fix("17:2").disabled, fix("17:1").textContent);
+    check("a row with only a nearest match waits for a choice", fix("17:4").disabled && fix("17:3").disabled, "");
+    check("screen readers get the direction in words", /^Padding vertical 14: space\/300, nearest token/.test(boxes("17:1")[1].getAttribute("aria-label")), boxes("17:1")[1].getAttribute("aria-label"));
+    check("Fix all counts the two rows with exact tokens", /\b2\b/.test($("autofixAllBtn").textContent), $("autofixAllBtn").textContent);
+
+    boxes("17:1")[1].click(); await sleep(40);
+    const menu = Q(".tokenMenu");
+    check("the menu explains the value and offers the nearest tokens", menu && Q(".tokenMenuHead").textContent === "No token is exactly 14. Nearest:" && Array.from(menu.querySelectorAll(".fixOption")).map(o => o.textContent).join("|") === "space/30012 · −2|space/40016 · +2|Keep 14 and ignore this property", menu && menu.textContent);
+    check("it takes focus and stays inside the window", menu.contains(D().activeElement) && menu.getBoundingClientRect().right <= W().innerWidth && menu.getBoundingClientRect().left >= 0, "");
+    D().activeElement.dispatchEvent(new (W().KeyboardEvent)("keydown", { key: "Escape", bubbles: true })); await sleep(20);
+    check("Escape closes it and returns focus", !Q(".tokenMenu") && D().activeElement === boxes("17:1")[1], "");
+    boxes("17:1")[1].click(); await sleep(20);
+    QA(".tokenMenu .fixOption")[1].click(); await sleep(20);
+    check("a picked token turns lime and counts", boxes("17:1")[1].dataset.match === "exact" && boxes("17:1")[1].textContent === "space/400" && fix("17:1").textContent === "Fix 3" && !Q(".tokenMenu"), fix("17:1").textContent);
+
+    boxes("17:1")[2].click(); await sleep(20);
+    check("a library token is labeled when a local one has the same name", QA(".tokenMenu .fixOption").slice(0, 2).map(o => o.textContent).join("|") === "space/60024|space/600Library · 24", Q(".tokenMenu").textContent);
+    D().activeElement.dispatchEvent(new (W().KeyboardEvent)("keydown", { key: "Escape", bubbles: true })); await sleep(20);
+
+    // Fix with one line left behind.
+    scenario.tokenState = () => ({ issue: card([PADV]) });
+    fix("17:1").click();
+    check("Fix says it's working", fix("17:1").textContent === "Fixing…", "");
+    await waitFor(() => boxes("17:1").length === 1);
+    const ap = sent("autofix:apply")[0];
+    check("Fix sends every chosen token with the value it was matched for", JSON.stringify(ap.bindings) === JSON.stringify([{ line: GAP.key, text: "12", candidateId: "V:space/300" }, { line: PADV.key, text: "14", candidateId: "V:space/400" }, { line: PADH.key, text: "24", candidateId: "V:space/600" }]), JSON.stringify(ap));
+    check("what couldn't be fixed stays in the row", boxes("17:1").length === 1 && $("statSpacing").textContent === "2", "");
+
+    // Keep one value, then restore it.
+    scenario.tokenState = (m) => m.type === "issue:keep" ? { ignoredIssue: card([PADV], { kept: true }) } : { issue: card([PADV]) };
+    boxes("17:1")[0].click(); await sleep(20);
+    Q(".tokenKeep").click();
+    await waitFor(() => !row("17:1"));
+    check("Keep sends the line and moves it to the ignored list", sent("issue:keep")[0].line === PADV.key && $("statSpacing").textContent === "1" && $("ignoredLink").textContent === "1 ignored", $("ignoredLink").textContent);
+    $("ignoredLink").click(); await sleep(20);
+    check("the ignored list says which value is kept", /Keeps Padding ↕ 14/.test($("ignoredList").textContent), $("ignoredList").textContent);
+    Q("#ignoredList .ignoredRestore").click();
+    await waitFor(() => row("17:1"));
+    check("Restore brings it back", !!row("17:1") && $("statSpacing").textContent === "2" && $("ignoredLink").style.display === "none", "");
+
+    // A failed fix gives the button back.
+    scenario.tokenState = () => ({ ok: false, error: "x", issue: mkToken("17:2", "HARDCODED_RADIUS", "Input", [ln("r", "Radius", "8")]) });
+    fix("17:2").click(); await sleep(80);
+    check("a failed fix leaves the row ready to try again", fix("17:2").textContent === "Fix" && !fix("17:2").disabled, fix("17:2").textContent);
+
+    // Fix all only sends exact or picked tokens.
+    await load(undefined, sc());
+    await scan(200); await ready();
+    $("autofixAllBtn").click();
+    await waitFor(() => sent("autofix").length === 1);
+    const all = sent("autofix")[0];
+    check("Fix all sends exact matches only", all && JSON.stringify(all.items.map(i => [i.id, i.kind, i.bindings.length])) === JSON.stringify([["17:1", "spacing", 2], ["17:2", "radius", 1]]), JSON.stringify(all));
+
+    // Names from the file are text, never markup.
+    replies["17:2:radius"][0].candidates[0].name = "<img src=x onerror=alert(1)>";
+    await load(undefined, sc()); await scan(200); await ready();
+    boxes("17:2")[0].click(); await sleep(20);
+    check("token names are never read as markup", !Q(".tokenMenu img") && !Q(".tokenLines img"), "");
+
+    F.style.width = "360px"; F.style.height = "360px"; await sleep(60);
+    check("at 360px nothing overflows sideways", Q(".content").scrollWidth <= Q(".content").clientWidth && QA(".tokenLines").every(l => l.scrollWidth <= l.clientWidth) && QA(".tokenBox").every(b => b.getBoundingClientRect().right <= Q("#list").getBoundingClientRect().right), "");
+    F.style.width = "440px"; F.style.height = "540px";
   });
 
   return results;

@@ -28,7 +28,7 @@ It's **free, open source and runs 100% locally**: no account, no license key, an
 <td width="50%" valign="top">
 
 **🔍 Find**
-- **Deep scan** of a selection (optionally including children) for hardcoded fills and strokes, text without a text style, and detached instances.
+- **Deep scan** of a selection (optionally including children) for hardcoded fills and strokes, hardcoded spacing (gap and padding) and corner radius, effects without a style, text without a text style, and detached instances.
 - A **health score** (0–100%) and per-type counts that double as filters.
 - **One-click zoom** from any issue to its layer, or **select all** issues on the canvas.
 

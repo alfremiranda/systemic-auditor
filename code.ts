@@ -1,14 +1,21 @@
 const DEFAULT_W = 440;
 const DEFAULT_H = 540;
 const MIN_W = 360;
-const MIN_H = 360; // the condensed empty/no-selection state fits well under this
+const MIN_H = 360; // shorter than the results layout, which scrolls below ~500px
+const UI_SIZE_KEY = "uiSize_v2";
 
 // Show the plugin window
 figma.showUI(__html__, { width: DEFAULT_W, height: DEFAULT_H, title: "Systemic Auditor" });
 
 // Restore last window size (if available)
 (async () => {
-  const saved = await figma.clientStorage.getAsync("uiSize");
+  let saved = await figma.clientStorage.getAsync(UI_SIZE_KEY);
+  if (!saved) {
+    // Up to v10 the window resized itself to fit the list and that height was saved (up to 1800px).
+    // Only the width was ever the user's choice, so keep that and start from the default height.
+    const old = await figma.clientStorage.getAsync("uiSize");
+    if (old && typeof old.width === "number") saved = { width: old.width, height: DEFAULT_H };
+  }
   if (saved && typeof saved.width === "number" && typeof saved.height === "number") {
     const width = Math.max(MIN_W, Math.round(saved.width));
     const height = Math.max(MIN_H, Math.round(saved.height));
@@ -36,7 +43,34 @@ function stringifyMessage(value: unknown): string {
   }
 }
 
-async function loadLibraryVariables(varsApi: typeof figma.variables, force = false): Promise<Variable[]> {
+// Colors and numbers (spacing, radius) are matched separately, so each type has its own caches.
+type VariableSource = {
+  type: "COLOR" | "FLOAT";
+  // Team-library variables, imported once and kept for the session.
+  library: Map<string, Variable>;
+  loaded: boolean;
+  loading: boolean;
+  lastAttempt: number;
+  importErrors: number;
+  libraryPromise: Promise<Variable[]> | null;
+  // Local collections + variables are identical across every candidate request in a batch (nothing
+  // changes the document while the user watches the spinner), but re-fetching them per issue was the
+  // dominant cost under a heavy scan. Cached for a few seconds so a batch shares one fetch.
+  local: { collections: VariableCollection[]; vars: Variable[]; ts: number } | null;
+  localPromise: Promise<{ collections: VariableCollection[]; vars: Variable[] }> | null;
+};
+function createVariableSource(type: VariableSource["type"]): VariableSource {
+  return {
+    type, library: new Map(), loaded: false, loading: false, lastAttempt: 0, importErrors: 0,
+    libraryPromise: null, local: null, localPromise: null,
+  };
+}
+const colorVariables = createVariableSource("COLOR");
+const numberVariables = createVariableSource("FLOAT");
+const LOCAL_VARS_CACHE_TTL_MS = 5000;
+let libraryCollectionsCount = 0;
+
+async function loadLibraryVariables(varsApi: typeof figma.variables, source: VariableSource, force = false): Promise<Variable[]> {
   if (!figma.teamLibrary || typeof figma.teamLibrary.getAvailableLibraryVariableCollectionsAsync !== "function") {
     return [];
   }
@@ -44,60 +78,78 @@ async function loadLibraryVariables(varsApi: typeof figma.variables, force = fal
     return [];
   }
   // A load is already running: share it instead of importing the same variables twice.
-  if (libraryLoadPromise) return libraryLoadPromise;
+  if (source.libraryPromise) return source.libraryPromise;
   const now = Date.now();
-  if (!force && libraryVariablesLoaded) {
-    return Array.from(libraryVariableCache.values());
+  if (!force && source.loaded) {
+    return Array.from(source.library.values());
   }
-  if (!force && libraryVariableCache.size === 0 && now - libraryVariablesLastAttempt < 5000) {
+  if (!force && source.library.size === 0 && now - source.lastAttempt < 5000) {
     return [];
   }
-  libraryVariablesLastAttempt = now;
-  libraryLoadPromise = (async () => {
+  source.lastAttempt = now;
+  source.libraryPromise = (async () => {
     try {
-      return await importLibraryVariables(varsApi);
+      return await importLibraryVariables(varsApi, source);
     } finally {
-      libraryLoadPromise = null;
+      source.libraryPromise = null;
     }
   })();
-  return libraryLoadPromise;
+  return source.libraryPromise;
 }
 
-async function importLibraryVariables(varsApi: typeof figma.variables): Promise<Variable[]> {
-  libraryVariablesLoading = true;
+// Imported in parallel: one at a time, 40 variables took 7.5 s in a real file; together, 0.4 s.
+// In batches, so a library with thousands of variables doesn't start thousands of requests at once.
+const LIBRARY_IMPORT_BATCH = 40;
+
+async function importLibraryVariables(varsApi: typeof figma.variables, source: VariableSource): Promise<Variable[]> {
+  source.loading = true;
   try {
     const collections = await figma.teamLibrary.getAvailableLibraryVariableCollectionsAsync();
     libraryCollectionsCount = collections.length;
-    for (const collection of collections) {
-      const variables = await figma.teamLibrary.getVariablesInLibraryCollectionAsync(collection.key);
-      for (const variable of variables) {
-        if (variable.resolvedType !== "COLOR") continue;
-        if (libraryVariableCache.has(variable.key)) continue;
-        try {
-          const imported = await varsApi.importVariableByKeyAsync(variable.key);
-          if (imported) {
-            let hydrated = imported as Variable;
-            try {
-              if (typeof varsApi.getVariableByIdAsync === "function") {
-                const fetched = await varsApi.getVariableByIdAsync(imported.id);
-                if (fetched) hydrated = fetched as Variable;
-              }
-            } catch {
-              // ignore hydration failures
-            }
-            libraryVariableCache.set(variable.key, hydrated);
-          }
-        } catch {
-          libraryImportErrors += 1;
-          // ignore import failures
-        }
+    const lists = await Promise.all(collections.map((c) =>
+      figma.teamLibrary.getVariablesInLibraryCollectionAsync(c.key).catch((): LibraryVariable[] => {
+        source.importErrors += 1;
+        return [];
+      })
+    ));
+    const keys: string[] = [];
+    for (const list of lists) {
+      for (const variable of list) {
+        if (variable.resolvedType !== source.type) continue;
+        if (source.library.has(variable.key)) continue;
+        // Scopes are only known after importing, but a font size is never a gap or a radius.
+        if (source.type === "FLOAT" && !nameFitsNumberUse(variable.name, "GAP") && !nameFitsNumberUse(variable.name, "CORNER_RADIUS")) continue;
+        keys.push(variable.key);
       }
     }
+    for (let i = 0; i < keys.length; i += LIBRARY_IMPORT_BATCH) {
+      const batch = keys.slice(i, i + LIBRARY_IMPORT_BATCH);
+      const imported = await Promise.all(batch.map((key) => importLibraryVariable(varsApi, source, key)));
+      // Stored in the library's own order, whichever request finished first.
+      imported.forEach((variable, n) => {
+        if (variable) source.library.set(batch[n], variable);
+      });
+    }
   } finally {
-    libraryVariablesLoaded = libraryVariableCache.size > 0;
-    libraryVariablesLoading = false;
+    source.loaded = source.library.size > 0;
+    source.loading = false;
   }
-  return Array.from(libraryVariableCache.values());
+  return Array.from(source.library.values());
+}
+
+async function importLibraryVariable(varsApi: typeof figma.variables, source: VariableSource, key: string): Promise<Variable | null> {
+  try {
+    const imported = await varsApi.importVariableByKeyAsync(key);
+    if (!imported) return null;
+    try {
+      return (await varsApi.getVariableByIdAsync(imported.id)) || imported;
+    } catch {
+      return imported;
+    }
+  } catch {
+    source.importErrors += 1;
+    return null;
+  }
 }
 
 let autofixCancelRequested = false;
@@ -115,28 +167,19 @@ function isIssueIgnored(node: SceneNode, issueType: IssueType): boolean {
     return false;
   }
 }
-const libraryVariableCache = new Map<string, Variable>();
-let libraryVariablesLoaded = false;
-let libraryVariablesLastAttempt = 0;
-let libraryCollectionsCount = 0;
-let libraryImportErrors = 0;
-let libraryVariablesLoading = false;
-let libraryLoadPromise: Promise<Variable[]> | null = null;
 // Variable id + mode id -> resolved color. Cleared at the start of every scan.
 const variableColorCache = new Map<string, RGBA | null>();
-// Local variable collections + color variables are identical across every candidate-matching
-// request in a batch (nothing changes the document while the user watches the spinner), but
-// findColorCandidates() re-fetched them from Figma on every single call — the dominant cost under
-// a heavy scan (many rogue-fill/-stroke issues fire one candidate request each). Cache them for a
-// few seconds so a batch of requests shares one fetch instead of re-fetching per issue.
-let localColorVariablesCache: { collections: VariableCollection[]; vars: Variable[]; ts: number } | null = null;
-let localColorVariablesLoadPromise: Promise<{ collections: VariableCollection[]; vars: Variable[] }> | null = null;
-const LOCAL_COLOR_VARS_CACHE_TTL_MS = 5000;
 let autofixRunning = false;
 
-type IssueType = "ROGUE_FILL" | "ROGUE_STROKE" | "UNSTYLED_TEXT" | "DETACHED_INSTANCE";
+// Issues that can hold several values on one layer (gap, padding, corners), each with its own token.
+type TokenIssueType = "HARDCODED_SPACING" | "HARDCODED_RADIUS" | "UNSTYLED_EFFECT";
+type IssueType = "ROGUE_FILL" | "ROGUE_STROKE" | "UNSTYLED_TEXT" | "DETACHED_INSTANCE" | TokenIssueType;
 
-const ISSUE_TYPES: readonly IssueType[] = ["ROGUE_FILL", "ROGUE_STROKE", "UNSTYLED_TEXT", "DETACHED_INSTANCE"];
+const TOKEN_ISSUE_TYPES: readonly TokenIssueType[] = ["HARDCODED_SPACING", "HARDCODED_RADIUS", "UNSTYLED_EFFECT"];
+const ISSUE_TYPES: readonly IssueType[] = ["ROGUE_FILL", "ROGUE_STROKE", "UNSTYLED_TEXT", "DETACHED_INSTANCE", ...TOKEN_ISSUE_TYPES];
+function isTokenIssueType(value: string): value is TokenIssueType {
+  return (TOKEN_ISSUE_TYPES as readonly string[]).indexOf(value) >= 0;
+}
 function isIssueType(value: string): value is IssueType {
   return (ISSUE_TYPES as readonly string[]).indexOf(value) >= 0;
 }
@@ -161,7 +204,33 @@ type Issue = {
   nodeType?: string;
   // What was found, for the CSV: "#F5F5F5 100%" for paints, "Inter Bold 16" for text.
   value?: string;
+  // Token issues only: one line per value to fix ("Padding ↕ 16").
+  lines?: TokenLine[];
+  // An ignored entry that holds single kept values ("keep 14") rather than the whole issue.
+  kept?: boolean;
 };
+
+type TokenLine = {
+  // The node fields this line covers, joined with "+" ("paddingTop+paddingBottom"), or "effects".
+  key: string;
+  label: string;
+  // The value as shown, and what a fix checks before it binds: "16", "0 4 8".
+  text: string;
+};
+
+type TokenCandidate = {
+  id: string;
+  name: string;
+  collectionName: string;
+  text: string;
+  // Difference from the hardcoded value: "" for an exact match, "+2" / "−2" otherwise.
+  delta: string;
+  exact: boolean;
+  // From a team library, so the UI can tell it from a local token with the same name.
+  library?: boolean;
+};
+
+type TokenBinding = { line: string; text: string; candidateId: string };
 
 type AutofixCandidate = {
   id: string;
@@ -182,8 +251,10 @@ type AutofixCandidate = {
 type AutofixAllItem = {
   id: string;
   issueType: IssueType;
-  kind: "fill" | "stroke" | "text" | "detached";
+  kind: "fill" | "stroke" | "text" | "detached" | "spacing" | "radius" | "effect";
   candidateId: string;
+  // Token issues only: the chosen token per line.
+  bindings?: TokenBinding[];
 };
 
 type AuditOptions = {
@@ -194,6 +265,9 @@ type AuditOptions = {
   checkTextStyles: boolean;
   // Optional so options saved before it existed default to on (only an explicit false turns it off).
   ignoreDocLayers?: boolean;
+  checkSpacing?: boolean;
+  checkRadius?: boolean;
+  checkEffects?: boolean;
 };
 
 let lastAuditOptions: AuditOptions | null = null;
@@ -670,6 +744,10 @@ async function applyAutofixItem(item: AutofixAllItem): Promise<{ ok: boolean; er
     return { ok: true };
   }
 
+  if (isTokenIssueType(item.issueType)) {
+    return applyTokenBindings(node as SceneNode, item.issueType, item.bindings || []);
+  }
+
   if (item.issueType === "UNSTYLED_TEXT" || item.kind === "text") {
     if (node.type !== "TEXT") return { ok: false, error: "Unsupported node." };
     let candidateId = item.candidateId || "";
@@ -914,6 +992,270 @@ function hasRogueStroke(node: SceneNode): boolean {
   if (hasBoundPaintVariable(node, "strokes")) return false;
 
   return !strokeStyleId || strokeStyleId === "" || isMixed(strokeStyleId);
+}
+
+// ---------- Hardcoded spacing, radius and effects ----------
+
+const TOKEN_KIND_TYPES: Record<string, TokenIssueType | undefined> = {
+  spacing: "HARDCODED_SPACING",
+  radius: "HARDCODED_RADIUS",
+  effect: "UNSTYLED_EFFECT",
+};
+
+// Options saved before these checks existed don't mention them: on unless explicitly off.
+function isTokenCheckOn(options: AuditOptions, type: TokenIssueType): boolean {
+  if (type === "HARDCODED_SPACING") return options.checkSpacing !== false;
+  if (type === "HARDCODED_RADIUS") return options.checkRadius !== false;
+  return options.checkEffects !== false;
+}
+
+type NumberField =
+  | "itemSpacing" | "counterAxisSpacing" | "gridRowGap" | "gridColumnGap"
+  | "paddingTop" | "paddingRight" | "paddingBottom" | "paddingLeft"
+  | "topLeftRadius" | "topRightRadius" | "bottomRightRadius" | "bottomLeftRadius";
+type NumberValues = Partial<Record<NumberField, number>>;
+
+const PADDING_FIELDS: readonly NumberField[] = ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"];
+const RADIUS_FIELDS: readonly NumberField[] = ["topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius"];
+
+type LayoutHolder = NumberValues & {
+  layoutMode?: string;
+  layoutWrap?: string;
+  primaryAxisAlignItems?: string;
+  counterAxisAlignContent?: string;
+  gridRowCount?: number;
+  gridColumnCount?: number;
+  children?: ReadonlyArray<{ layoutPositioning?: string }>;
+  effects?: ReadonlyArray<Effect>;
+  effectStyleId?: string;
+  boundVariables?: Record<string, unknown>;
+};
+
+// The gaps that have an effect: "Auto" spacing (space between) ignores the number, and so does a
+// frame with a single child. New auto-layout frames start with a gap of 10, so that would be noise.
+function activeGapFields(layout: LayoutHolder): NumberField[] {
+  if (layout.layoutMode === "GRID") {
+    const fields: NumberField[] = [];
+    if (Number(layout.gridRowCount || 0) > 1) fields.push("gridRowGap");
+    if (Number(layout.gridColumnCount || 0) > 1) fields.push("gridColumnGap");
+    return fields;
+  }
+  const inFlow = (layout.children || []).filter((c) => c.layoutPositioning !== "ABSOLUTE").length;
+  if (inFlow < 2) return [];
+  const fields: NumberField[] = [];
+  if (layout.primaryAxisAlignItems !== "SPACE_BETWEEN") fields.push("itemSpacing");
+  if (layout.layoutWrap === "WRAP" && layout.counterAxisAlignContent !== "SPACE_BETWEEN") fields.push("counterAxisSpacing");
+  return fields;
+}
+
+// Fields of a check that hold a number typed by hand. 0 is the default, not a decision, and a
+// negative gap is an overlap, so only positive values count.
+function hardcodedNumbers(node: SceneNode, type: TokenIssueType): NumberValues {
+  const out: NumberValues = {};
+  // The frame around a set of variants organizes the canvas; it never ships.
+  if (isCanvasOrganizer(node) || node.type === "COMPONENT_SET") return out;
+  const layout = node as unknown as LayoutHolder;
+  let fields: readonly NumberField[] = [];
+  if (type === "HARDCODED_SPACING" && layout.layoutMode && layout.layoutMode !== "NONE") {
+    fields = [...activeGapFields(layout), ...PADDING_FIELDS];
+  } else if (type === "HARDCODED_RADIUS" && "topLeftRadius" in node) {
+    fields = RADIUS_FIELDS;
+  }
+  const bound = layout.boundVariables || {};
+  for (const field of fields) {
+    const value = layout[field];
+    if (typeof value === "number" && value > 0 && !bound[field]) out[field] = value;
+  }
+  return out;
+}
+
+function visibleEffects(node: SceneNode): Effect[] {
+  const effects = (node as unknown as LayoutHolder).effects;
+  return Array.isArray(effects) ? effects.filter((e) => e && e.visible !== false) : [];
+}
+
+function hasUnstyledEffect(node: SceneNode): boolean {
+  if (isCanvasOrganizer(node) || node.type === "COMPONENT_SET") return false;
+  const effects = visibleEffects(node);
+  if (!effects.length || (node as unknown as LayoutHolder).effectStyleId) return false;
+  // Same rule as paints: values bound to variables are tokenized.
+  return !effects.some((e) => hasTruthyBinding((e as unknown as { boundVariables?: unknown }).boundVariables));
+}
+
+// Whether the check has anything to look at on this layer, bound or not (it counts as audited).
+function usesTokenProperty(node: SceneNode, type: TokenIssueType): boolean {
+  if (isCanvasOrganizer(node) || node.type === "COMPONENT_SET") return false;
+  const layout = node as unknown as LayoutHolder;
+  if (type === "HARDCODED_SPACING") return !!layout.layoutMode && layout.layoutMode !== "NONE";
+  if (type === "HARDCODED_RADIUS") return RADIUS_FIELDS.some((f) => Number(layout[f] || 0) > 0);
+  return visibleEffects(node).length > 0;
+}
+
+// CSS-style pills (9999px) arrive from imports as huge radii like 33554400: that's "Full", not a number to read.
+const FULL_VALUE = 9999;
+const FULL_TEXT = "Full";
+
+function formatNumber(value: number): string {
+  if (value >= FULL_VALUE) return FULL_TEXT;
+  return String(Math.round(value * 100) / 100);
+}
+
+// One line per value the user would decide on: equal sides are one decision, different ones aren't.
+function numberLines(values: NumberValues): TokenLine[] {
+  const lines: TokenLine[] = [];
+  const same = (...fields: NumberField[]) =>
+    fields.every((f) => values[f] !== undefined && formatNumber(values[f] as number) === formatNumber(values[fields[0]] as number));
+  const add = (label: string, ...fields: NumberField[]) => {
+    if (values[fields[0]] === undefined) return;
+    lines.push({ key: fields.join("+"), label, text: formatNumber(values[fields[0]] as number) });
+  };
+  const pair = (label: string, a: NumberField, aLabel: string, b: NumberField, bLabel: string) => {
+    if (same(a, b)) add(label, a, b);
+    else {
+      add(aLabel, a);
+      add(bLabel, b);
+    }
+  };
+
+  pair("Gap", "itemSpacing", "Gap", "counterAxisSpacing", "Wrap gap");
+  pair("Gap", "gridRowGap", "Row gap", "gridColumnGap", "Column gap");
+
+  if (same("paddingTop", "paddingRight", "paddingBottom", "paddingLeft")) {
+    add("Padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft");
+  } else {
+    pair("Padding ↕", "paddingTop", "Padding top", "paddingBottom", "Padding bottom");
+    pair("Padding ↔", "paddingLeft", "Padding left", "paddingRight", "Padding right");
+  }
+
+  if (same("topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius")) {
+    add("Radius", "topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius");
+  } else if (same("topLeftRadius", "bottomLeftRadius") || same("topRightRadius", "bottomRightRadius")) {
+    pair("Radius left", "topLeftRadius", "Radius ↖", "bottomLeftRadius", "Radius ↙");
+    pair("Radius right", "topRightRadius", "Radius ↗", "bottomRightRadius", "Radius ↘");
+  } else {
+    pair("Radius top", "topLeftRadius", "Radius ↖", "topRightRadius", "Radius ↗");
+    pair("Radius bottom", "bottomLeftRadius", "Radius ↙", "bottomRightRadius", "Radius ↘");
+  }
+  return lines;
+}
+
+const EFFECT_LABELS: Record<string, string> = {
+  DROP_SHADOW: "Drop shadow",
+  INNER_SHADOW: "Inner shadow",
+  LAYER_BLUR: "Layer blur",
+  BACKGROUND_BLUR: "Backdrop blur",
+  NOISE: "Noise",
+  TEXTURE: "Texture",
+  GLASS: "Glass",
+};
+
+// "0 4 8" (x, y, blur, and spread when there is one) for a shadow, "12" for a blur.
+function describeEffect(effect: Effect): string {
+  const e = effect as unknown as { offset?: { x: number; y: number }; radius?: number; spread?: number };
+  const parts = e.offset ? [e.offset.x, e.offset.y, e.radius || 0] : typeof e.radius === "number" ? [e.radius] : [];
+  if (e.offset && e.spread) parts.push(e.spread);
+  return parts.map(formatNumber).join(" ");
+}
+
+// An effect style covers every effect on the layer, so they are one line.
+function effectLine(effects: ReadonlyArray<Effect>): TokenLine {
+  if (effects.length === 1) {
+    return { key: "effects", label: EFFECT_LABELS[effects[0].type] || "Effect", text: describeEffect(effects[0]) };
+  }
+  const allShadows = effects.every((e) => /SHADOW/.test(e.type));
+  return { key: "effects", label: `${effects.length} ${allShadows ? "shadows" : "effects"}`, text: "" };
+}
+
+function keepDataKey(type: TokenIssueType): string {
+  return `systemic:keep:${type}`;
+}
+
+// Values the user chose to keep, by field. Stored with the value: when it changes, it's flagged again.
+function getKeptValues(node: SceneNode, type: TokenIssueType): Record<string, unknown> {
+  try {
+    const kept = JSON.parse(node.getPluginData(keepDataKey(type)) || "{}");
+    return kept && typeof kept === "object" ? kept : {};
+  } catch {
+    return {};
+  }
+}
+
+function keepTokenLine(node: SceneNode, type: TokenIssueType, lineKey: string): void {
+  const values = hardcodedNumbers(node, type);
+  const kept = getKeptValues(node, type);
+  let changed = false;
+  for (const field of lineKey.split("+")) {
+    const value = values[field as NumberField];
+    if (value === undefined) continue;
+    kept[field] = formatNumber(value);
+    changed = true;
+  }
+  if (changed) node.setPluginData(keepDataKey(type), JSON.stringify(kept));
+}
+
+// Where a layer stands on one token check: what's still open, and what's ignored (the whole issue,
+// or only the values the user kept). Both can exist at once.
+function getTokenIssueState(node: SceneNode, type: TokenIssueType): { issue: Issue | null; ignoredIssue: Issue | null } {
+  const make = (lines: TokenLine[], kept = false): Issue | null => lines.length === 0 ? null : {
+    id: node.id, name: node.name, type, path: getNodePath(node), nodeType: node.type,
+    value: lines.map((l) => `${l.label} ${l.text}`.trim()).join("; "),
+    lines,
+    ...(kept ? { kept } : {}),
+  };
+  const wholeIgnored = isIssueIgnored(node, type);
+
+  if (type === "UNSTYLED_EFFECT") {
+    const issue = hasUnstyledEffect(node) ? make([effectLine(visibleEffects(node))]) : null;
+    return wholeIgnored ? { issue: null, ignoredIssue: issue } : { issue, ignoredIssue: null };
+  }
+
+  const values = hardcodedNumbers(node, type);
+  if (wholeIgnored) return { issue: null, ignoredIssue: make(numberLines(values)) };
+  const keptValues = getKeptValues(node, type);
+  const open: NumberValues = {};
+  const kept: NumberValues = {};
+  for (const field of Object.keys(values) as NumberField[]) {
+    const value = values[field] as number;
+    (keptValues[field] === formatNumber(value) ? kept : open)[field] = value;
+  }
+  return { issue: make(numberLines(open)), ignoredIssue: make(numberLines(kept), true) };
+}
+
+function postTokenIssueState(node: SceneNode, type: TokenIssueType): void {
+  figma.ui.postMessage({ type: "issue:state", id: node.id, issueType: type, ...getTokenIssueState(node, type) });
+}
+
+async function applyTokenBindings(node: SceneNode, type: TokenIssueType, bindings: readonly TokenBinding[]): Promise<{ ok: boolean; error?: string }> {
+  const { issue } = getTokenIssueState(node, type);
+  const lines = issue && issue.lines ? issue.lines : [];
+  let applied = 0;
+  let error = "";
+  for (const binding of bindings) {
+    // The layer may have changed since the scan; binding then would move things the user didn't review.
+    const line = lines.find((l) => l.key === binding.line);
+    if (!line || line.text !== binding.text) {
+      error = "The value changed since the scan. Scan again.";
+      continue;
+    }
+    if (type === "UNSTYLED_EFFECT") {
+      const styleId = binding.candidateId.replace("effectstyle:", "");
+      const style = await figma.getStyleByIdAsync(styleId);
+      if (!style || style.type !== "EFFECT" || !("setEffectStyleIdAsync" in node)) {
+        error = "Effect style not found.";
+        continue;
+      }
+      await node.setEffectStyleIdAsync(styleId);
+    } else {
+      const variable = await figma.variables.getVariableByIdAsync(binding.candidateId);
+      if (!variable) {
+        error = "Variable not found.";
+        continue;
+      }
+      for (const field of line.key.split("+")) node.setBoundVariable(field as NumberField, variable);
+    }
+    applied += 1;
+  }
+  return applied > 0 ? { ok: true } : { ok: false, error: error || "No token selected." };
 }
 
 function hasUnstyledText(node: SceneNode): boolean {
@@ -1457,26 +1799,26 @@ async function resolveVariableColor(variable: Variable | null | undefined, modeI
   return null;
 }
 
-async function getLocalColorVariablesCached(): Promise<{ collections: VariableCollection[]; vars: Variable[] }> {
-  const now = Date.now();
-  if (localColorVariablesCache && now - localColorVariablesCache.ts < LOCAL_COLOR_VARS_CACHE_TTL_MS) {
-    return { collections: localColorVariablesCache.collections, vars: localColorVariablesCache.vars };
+async function getLocalVariablesCached(source: VariableSource): Promise<{ collections: VariableCollection[]; vars: Variable[] }> {
+  const cached = source.local;
+  if (cached && Date.now() - cached.ts < LOCAL_VARS_CACHE_TTL_MS) {
+    return { collections: cached.collections, vars: cached.vars };
   }
   // A fetch is already in flight: share it instead of racing several concurrent candidate
   // requests (maxConcurrent=3 on the UI side) into duplicate Figma API calls before the first
   // one has a chance to populate the cache above.
-  if (localColorVariablesLoadPromise) return localColorVariablesLoadPromise;
-  localColorVariablesLoadPromise = (async () => {
+  if (source.localPromise) return source.localPromise;
+  source.localPromise = (async () => {
     try {
       const collections = await figma.variables.getLocalVariableCollectionsAsync();
-      const vars = await figma.variables.getLocalVariablesAsync("COLOR");
-      localColorVariablesCache = { collections, vars, ts: Date.now() };
+      const vars = await figma.variables.getLocalVariablesAsync(source.type);
+      source.local = { collections, vars, ts: Date.now() };
       return { collections, vars };
     } finally {
-      localColorVariablesLoadPromise = null;
+      source.localPromise = null;
     }
   })();
-  return localColorVariablesLoadPromise;
+  return source.localPromise;
 }
 
 async function findColorCandidates(target: RGBA, consumer: SceneNode, kind: "fills" | "strokes"): Promise<{
@@ -1497,9 +1839,9 @@ async function findColorCandidates(target: RGBA, consumer: SceneNode, kind: "fil
   const targetKey = rgbaToKey(target);
 
   const varsApi = figma.variables;
-  const { collections, vars: localVars } = await getLocalColorVariablesCached();
+  const { collections, vars: localVars } = await getLocalVariablesCached(colorVariables);
   // Throttled (5s) when nothing is cached yet, so an empty or failing library isn't re-imported per row.
-  const libraryVars = await loadLibraryVariables(varsApi);
+  const libraryVars = await loadLibraryVariables(varsApi, colorVariables);
   const variableMap = new Map<string, Variable>();
   for (const v of localVars) variableMap.set(v.id, v);
   for (const v of libraryVars) variableMap.set(v.id, v);
@@ -1656,11 +1998,216 @@ async function findColorCandidates(target: RGBA, consumer: SceneNode, kind: "fil
       totalVariables: variables.length,
       totalCollections: collections.length,
       localVariables: localVars.length,
-      libraryVariables: libraryVariableCache.size,
+      libraryVariables: colorVariables.library.size,
       libraryCollections: libraryCollectionsCount,
-      libraryImportErrors,
-      libraryImporting: libraryVariablesLoading,
+      libraryImportErrors: colorVariables.importErrors,
+      libraryImporting: colorVariables.loading,
       targetKey,
+    },
+  };
+}
+
+// ---------- Token matching for spacing, radius and effects ----------
+
+const NUMBER_USE_NAMES: Record<"GAP" | "CORNER_RADIUS", RegExp> = {
+  GAP: /spac(e|ing)|gap|padding|inset|gutter|margin|stack|inline/i,
+  CORNER_RADIUS: /radius|radii|corner|round/i,
+};
+const OTHER_NUMBER_NAMES = /font|text|type|typography|line-?height|leading|letter|tracking|paragraph|weight|opacity|alpha|duration|delay|motion|z-?index|breakpoint|viewport|screen|border|stroke|outline|icon|blur|shadow|elevation|column/i;
+
+// A variable whose name says it's for something else (font/size/14) shouldn't be offered as a gap,
+// even when its scope allows every use, which is Figma's default.
+function nameFitsNumberUse(name: string, scope: "GAP" | "CORNER_RADIUS"): boolean {
+  if (NUMBER_USE_NAMES[scope].test(name)) return true;
+  if (NUMBER_USE_NAMES[scope === "GAP" ? "CORNER_RADIUS" : "GAP"].test(name)) return false;
+  return !OTHER_NUMBER_NAMES.test(name);
+}
+
+type NumberToken = { variable: Variable; value: number; collectionName: string; score: number };
+
+async function getNumberTokens(node: SceneNode, scope: "GAP" | "CORNER_RADIUS"): Promise<NumberToken[]> {
+  const { collections, vars } = await getLocalVariablesCached(numberVariables);
+  const libraryVars = await loadLibraryVariables(figma.variables, numberVariables);
+  const byId = new Map<string, Variable>();
+  for (const v of [...vars, ...libraryVars]) byId.set(v.id, v);
+  const collectionById = new Map(collections.map((c): [string, VariableCollection] => [c.id, c]));
+
+  const tokens: NumberToken[] = [];
+  for (const variable of byId.values()) {
+    const name = String(variable.name || "");
+    // Private or hidden by naming convention, same as for colors.
+    if (/^[_.-]/.test(name)) continue;
+    const scopes: string[] = Array.isArray(variable.scopes) ? variable.scopes.map(String) : [];
+    const scoped = scopes.indexOf(scope) >= 0;
+    // No scopes at all means the author hid it from every picker (usually primitives).
+    if (!scoped && (scopes.indexOf("ALL_SCOPES") < 0 || !nameFitsNumberUse(name, scope))) continue;
+
+    let value: number;
+    try {
+      const resolved = variable.resolveForConsumer(node);
+      if (!resolved || typeof resolved.value !== "number") continue;
+      value = resolved.value;
+    } catch {
+      continue;
+    }
+
+    let collection: VariableCollection | null = collectionById.get(variable.variableCollectionId) || null;
+    if (!collection) {
+      try {
+        collection = await figma.variables.getVariableCollectionByIdAsync(variable.variableCollectionId);
+        if (collection) collectionById.set(collection.id, collection);
+      } catch {
+        collection = null;
+      }
+    }
+    const collectionName = String(collection?.name || "Variables");
+    if (/^[_.-]/.test(collectionName)) continue;
+    const isAlias = Object.keys(variable.valuesByMode || {}).some((m) => isVariableAlias(variable.valuesByMode[m]));
+    const score = (scoped ? 2 : 0) + (isAlias ? 2 : 0) + (NUMBER_USE_NAMES[scope].test(name) ? 1 : 0)
+      + (/semantic|ui|theme|token/i.test(collectionName) ? 1 : 0) + (variable.remote ? 0 : 0.5);
+    tokens.push({ variable, value, collectionName, score });
+  }
+  return tokens;
+}
+
+const MAX_EXACT_TOKENS = 8;
+
+// Every token with exactly this value, best first; then the closest one below and above, for the
+// user to choose. A nearest match changes the layout, so it's never recommended.
+function matchNumber(text: string, line: TokenLine, tokens: readonly NumberToken[], fullRadius: number): TokenCandidate[] {
+  const value = text === FULL_TEXT ? FULL_VALUE : Number(text);
+  // "Padding" or "Gap" in the token name when the line is about the same thing.
+  const intent = (t: NumberToken) => {
+    const isPadding = /^Padding/.test(line.label);
+    const isGap = /gap$/i.test(line.label);
+    const n = t.variable.name;
+    if (isPadding) return /padding|inset/i.test(n) ? 3 : /gap/i.test(n) ? -3 : 0;
+    if (isGap) return /gap/i.test(n) ? 3 : /padding|inset/i.test(n) ? -3 : 0;
+    return 0;
+  };
+  const rank = (a: NumberToken, b: NumberToken) =>
+    (b.score + intent(b)) - (a.score + intent(a)) || a.variable.name.localeCompare(b.variable.name);
+  // 999, 1000 and 9999 all mean "fully round" once they pass half the layer's shorter side.
+  const isFull = (n: number) => fullRadius > 0 && n >= 99 && n >= fullRadius;
+  const isExact = (t: NumberToken) => formatNumber(t.value) === text || (isFull(value) && isFull(t.value));
+  const toCandidate = (t: NumberToken, exact: boolean): TokenCandidate => {
+    const diff = t.value - value;
+    return {
+      id: t.variable.id,
+      name: t.variable.name,
+      collectionName: t.collectionName,
+      text: formatNumber(t.value),
+      delta: exact ? "" : `${diff > 0 ? "+" : "−"}${formatNumber(Math.abs(diff))}`,
+      exact,
+      library: !!t.variable.remote,
+    };
+  };
+
+  const exact = tokens.filter(isExact).sort(rank).slice(0, MAX_EXACT_TOKENS);
+  if (exact.length) return exact.map((t) => toCandidate(t, true));
+  if (text === FULL_TEXT) return [];
+
+  // Offering 999 for a radius of 60 isn't a suggestion: past the value's own size, nothing is near.
+  const reach = Math.max(value, 8);
+  const nearestOf = (list: NumberToken[]) =>
+    list.filter((t) => Math.abs(t.value - value) <= reach).sort((a, b) => Math.abs(a.value - value) - Math.abs(b.value - value) || rank(a, b))[0];
+  return [
+    // 0 is "no spacing", which is never what someone who typed 2 was after.
+    nearestOf(tokens.filter((t) => t.value < value && t.value > 0)),
+    nearestOf(tokens.filter((t) => t.value > value)),
+  ]
+    .filter((t): t is NumberToken => !!t)
+    .sort((a, b) => Math.abs(a.value - value) - Math.abs(b.value - value))
+    .map((t) => toCandidate(t, false));
+}
+
+let effectStyleCache: { pageId: string; styles: EffectStyle[] } | null = null;
+
+// Local effect styles plus the ones already used on this page: Figma has no API to list the styles
+// of a library, so a library style is known only where it's in use (same as text styles).
+async function getEffectStylesForMatching(): Promise<EffectStyle[]> {
+  const page = figma.currentPage;
+  if (effectStyleCache && effectStyleCache.pageId === page.id) return effectStyleCache.styles;
+  const byId = new Map<string, EffectStyle>();
+  for (const style of await figma.getLocalEffectStylesAsync()) byId.set(style.id, style);
+  const used = new Set<string>();
+  const stack: SceneNode[] = [...page.children];
+  while (stack.length) {
+    const node = stack.pop() as SceneNode;
+    const id = (node as unknown as LayoutHolder).effectStyleId;
+    if (typeof id === "string" && id) used.add(id);
+    if (hasChildren(node)) stack.push(...node.children);
+  }
+  for (const id of used) {
+    if (byId.has(id)) continue;
+    try {
+      const style = await figma.getStyleByIdAsync(id);
+      if (style && style.type === "EFFECT") byId.set(id, style as EffectStyle);
+    } catch {
+      // ignore missing styles (e.g., removed library)
+    }
+  }
+  const styles = Array.from(byId.values()).filter((s) => !/^[_.-]/.test(s.name));
+  effectStyleCache = { pageId: page.id, styles };
+  return styles;
+}
+
+// How far apart two effect stacks are, in pixels plus color. null when they aren't the same kind.
+function effectDistance(a: ReadonlyArray<Effect>, b: ReadonlyArray<Effect>): number | null {
+  if (a.length !== b.length) return null;
+  type Shape = { offset?: { x: number; y: number }; radius?: number; spread?: number; color?: RGBA; blendMode?: string };
+  let total = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].type !== b[i].type) return null;
+    // Noise, texture and glass have settings this doesn't compare, so they can't be called a match.
+    if (!/SHADOW|BLUR/.test(a[i].type)) return null;
+    const x = a[i] as unknown as Shape;
+    const y = b[i] as unknown as Shape;
+    total += Math.abs((x.radius || 0) - (y.radius || 0)) + Math.abs((x.spread || 0) - (y.spread || 0));
+    if (x.offset && y.offset) total += Math.abs(x.offset.x - y.offset.x) + Math.abs(x.offset.y - y.offset.y);
+    if (x.color && y.color) {
+      total += 20 * (Math.abs(x.color.r - y.color.r) + Math.abs(x.color.g - y.color.g) + Math.abs(x.color.b - y.color.b) + Math.abs(x.color.a - y.color.a));
+    }
+    if ((x.blendMode || "NORMAL") !== (y.blendMode || "NORMAL")) total += 1;
+  }
+  return total;
+}
+
+async function matchEffects(effects: ReadonlyArray<Effect>): Promise<TokenCandidate[]> {
+  const matches: Array<{ style: EffectStyle; distance: number }> = [];
+  for (const style of await getEffectStylesForMatching()) {
+    const distance = effectDistance(effects, style.effects.filter((e) => e.visible !== false));
+    if (distance !== null) matches.push({ style, distance });
+  }
+  matches.sort((a, b) => a.distance - b.distance || a.style.name.localeCompare(b.style.name));
+  // 0.2 leaves room for rounding in stored colors, not for a visible difference.
+  const exact = matches.filter((m) => m.distance < 0.2);
+  return (exact.length ? exact.slice(0, MAX_EXACT_TOKENS) : matches.slice(0, 3)).map(({ style }) => ({
+    id: `effectstyle:${style.id}`,
+    name: style.name,
+    collectionName: "Effect styles",
+    text: effectLine(style.effects.filter((e) => e.visible !== false)).text,
+    delta: "",
+    exact: exact.length > 0,
+  }));
+}
+
+async function findTokenLineCandidates(node: SceneNode, type: TokenIssueType): Promise<Record<string, unknown>> {
+  const { issue } = getTokenIssueState(node, type);
+  const lines = issue && issue.lines ? issue.lines : [];
+  if (type === "UNSTYLED_EFFECT") {
+    const candidates = lines.length ? await matchEffects(visibleEffects(node)) : [];
+    return { lines: lines.map((l) => ({ key: l.key, text: l.text, candidates })) };
+  }
+  const tokens = await getNumberTokens(node, type === "HARDCODED_SPACING" ? "GAP" : "CORNER_RADIUS");
+  const box = node as unknown as { width?: number; height?: number };
+  const fullRadius = type === "HARDCODED_RADIUS" ? Math.min(box.width || 0, box.height || 0) / 2 : 0;
+  return {
+    lines: lines.map((l) => ({ key: l.key, text: l.text, candidates: matchNumber(l.text, l, tokens, fullRadius) })),
+    debug: {
+      libraryVariables: numberVariables.library.size,
+      libraryCollections: libraryCollectionsCount,
+      libraryImporting: numberVariables.loading,
     },
   };
 }
@@ -1697,6 +2244,8 @@ async function runAudit(selection: readonly SceneNode[], options: AuditOptions) 
   let detached = 0;
   let ignored = 0;
   let gradients = 0;
+  const tokenCounts: Record<TokenIssueType, number> = { HARDCODED_SPACING: 0, HARDCODED_RADIUS: 0, UNSTYLED_EFFECT: 0 };
+  const tokenChecks = TOKEN_ISSUE_TYPES.filter((type) => isTokenCheckOn(options, type));
   // Top-level detached issues by node id (ignored ones too), so a detached frame nested inside
   // one of them is attached to it instead of becoming its own row.
   const detachedById = new Map<string, Issue>();
@@ -1783,6 +2332,21 @@ async function runAudit(selection: readonly SceneNode[], options: AuditOptions) 
           gradients++;
         }
       }
+
+      for (const type of tokenChecks) {
+        if (!usesTokenProperty(node, type)) continue;
+        markAudited(node);
+        const { issue, ignoredIssue } = getTokenIssueState(node, type);
+        if (ignoredIssue) {
+          ignored++;
+          ignoredIssues.push(ignoredIssue);
+        }
+        if (issue) {
+          issues.push(issue);
+          elementsWithIssuesSet.add(node.id);
+          tokenCounts[type]++;
+        }
+      }
     } catch {
       // ignore per-node errors to keep scan going
     }
@@ -1829,6 +2393,9 @@ async function runAudit(selection: readonly SceneNode[], options: AuditOptions) 
     rogueStrokes,
     unstyledText,
     detached,
+    spacing: tokenCounts.HARDCODED_SPACING,
+    radius: tokenCounts.HARDCODED_RADIUS,
+    effects: tokenCounts.UNSTYLED_EFFECT,
     ignored,
     scannedElements,
     elementsWithIssues,
@@ -1885,7 +2452,7 @@ async function handleMessage(msg: UiMessage): Promise<void> {
     if (resizeSaveTimer) clearTimeout(resizeSaveTimer);
     resizeSaveTimer = setTimeout(() => {
       resizeSaveTimer = null;
-      figma.clientStorage.setAsync("uiSize", { width: w, height: h }).catch(() => {
+      figma.clientStorage.setAsync(UI_SIZE_KEY, { width: w, height: h }).catch(() => {
         /* ignore storage failures */
       });
     }, 300);
@@ -1905,6 +2472,9 @@ async function handleMessage(msg: UiMessage): Promise<void> {
           checkDetached: !!options.checkDetached,
           checkTextStyles: !!options.checkTextStyles,
           ignoreDocLayers: options.ignoreDocLayers !== false,
+          checkSpacing: options.checkSpacing !== false,
+          checkRadius: options.checkRadius !== false,
+          checkEffects: options.checkEffects !== false,
         }).catch(() => {
           /* ignore storage failures */
         });
@@ -2005,6 +2575,9 @@ async function handleMessage(msg: UiMessage): Promise<void> {
             unstyledText: 0,
             rogueFills: 0,
             rogueStrokes: 0,
+            spacing: 0,
+            radius: 0,
+            effects: 0,
             scannedElements: 0,
             elementsWithIssues: 0,
           },
@@ -2049,6 +2622,12 @@ async function handleMessage(msg: UiMessage): Promise<void> {
         return;
       }
 
+      const tokenType = TOKEN_KIND_TYPES[String(msg.kind || "")];
+      if (tokenType) {
+        reply(await findTokenLineCandidates(node as SceneNode, tokenType));
+        return;
+      }
+
       if (kind === "text") {
         if (node.type !== "TEXT") {
           reply({ candidates: [], recommendedId: null });
@@ -2076,11 +2655,28 @@ async function handleMessage(msg: UiMessage): Promise<void> {
   if (msg.type === "autofix:apply") {
     const id = String(msg.id || "");
     const rawKind = String(msg.kind || "");
-    const kind = ["fill", "stroke", "text", "detached"].indexOf(rawKind) >= 0 ? rawKind : "fill";
+    const kind = ["fill", "stroke", "text", "detached", "spacing", "radius", "effect"].indexOf(rawKind) >= 0 ? rawKind : "fill";
     const candidateId = String(msg.candidateId || "");
     const issueType = String(msg.issueType || "");
     const reply = (ok: boolean, error?: string) =>
       figma.ui.postMessage({ type: "autofix:result", id, issueType, kind, ok, error });
+
+    if (id && isTokenIssueType(issueType)) {
+      try {
+        const node = await figma.getNodeByIdAsync(id);
+        if (!node || !("id" in node)) {
+          reply(false, "Node not found.");
+          return;
+        }
+        const result = await applyTokenBindings(node as SceneNode, issueType, Array.isArray(msg.bindings) ? msg.bindings as TokenBinding[] : []);
+        reply(result.ok, result.error);
+        // Off-scale values stay behind, so the row may have lines left.
+        postTokenIssueState(node as SceneNode, issueType);
+      } catch (e) {
+        reply(false, stringifyMessage(e) || "Auto-fix failed.");
+      }
+      return;
+    }
 
     if (!id || (!candidateId && issueType !== "DETACHED_INSTANCE")) {
       reply(false, "Auto-fix is not available.");
@@ -2110,13 +2706,20 @@ async function handleMessage(msg: UiMessage): Promise<void> {
     }
     textStyleCache = null;
     variableColorCache.clear();
-    localColorVariablesCache = null;
+    effectStyleCache = null;
+    colorVariables.local = null;
+    numberVariables.local = null;
     const varsApi = figma.variables;
     if (varsApi && typeof varsApi.importVariableByKeyAsync === "function") {
       // Fire and forget: candidates are matched lazily, and a failure here must not surface as an unhandled rejection.
-      loadLibraryVariables(varsApi, true).catch(() => {
-        /* library variables are optional */
-      });
+      // Numbers after colors, and only when a check needs them, so color matching isn't held up.
+      const opts = msg.options as AuditOptions | undefined;
+      const needsNumbers = !opts || isTokenCheckOn(opts, "HARDCODED_SPACING") || isTokenCheckOn(opts, "HARDCODED_RADIUS");
+      loadLibraryVariables(varsApi, colorVariables, true)
+        .then(() => needsNumbers ? loadLibraryVariables(varsApi, numberVariables, true) : [])
+        .catch(() => {
+          /* library variables are optional */
+        });
     }
     const selection = figma.currentPage.selection;
 
@@ -2265,38 +2868,48 @@ async function handleMessage(msg: UiMessage): Promise<void> {
   if (msg.type === "issues:validate") {
     const items = Array.isArray(msg.items) ? msg.items : [];
     const resolvedIds: string[] = [];
+    // One node can carry several issues; "resolved" is about this one.
+    const resolvedItems: Array<{ id: string; issueType: string }> = [];
     for (const item of items) {
       const id = String(item?.id || "");
       const issueType = String(item?.issueType || "");
       if (!id || !issueType) continue;
+      const resolve = () => {
+        resolvedIds.push(id);
+        resolvedItems.push({ id, issueType });
+      };
       try {
         const node = await figma.getNodeByIdAsync(id);
         if (!node || !("id" in node)) {
-          resolvedIds.push(id);
+          resolve();
           continue;
         }
         const scene = node as SceneNode;
+        if (isTokenIssueType(issueType)) {
+          if (!getTokenIssueState(scene, issueType).issue) resolve();
+          continue;
+        }
         if (issueType === "DETACHED_INSTANCE" && !isDetachedInstanceLike(scene)) {
-          resolvedIds.push(id);
+          resolve();
           continue;
         }
         if (issueType === "UNSTYLED_TEXT" && !hasUnstyledText(scene)) {
-          resolvedIds.push(id);
+          resolve();
           continue;
         }
         if (issueType === "ROGUE_FILL" && !hasRogueFill(scene)) {
-          resolvedIds.push(id);
+          resolve();
           continue;
         }
         if (issueType === "ROGUE_STROKE" && !hasRogueStroke(scene)) {
-          resolvedIds.push(id);
+          resolve();
           continue;
         }
       } catch {
-        resolvedIds.push(id);
+        resolve();
       }
     }
-    figma.ui.postMessage({ type: "issues:resolved", resolvedIds });
+    figma.ui.postMessage({ type: "issues:resolved", resolvedIds, resolvedItems });
     return;
   }
 
@@ -2308,6 +2921,10 @@ async function handleMessage(msg: UiMessage): Promise<void> {
       const node = await figma.getNodeByIdAsync(id);
       if (node && "setPluginData" in node) {
         (node as SceneNode).setPluginData(ignoreDataKey(issueType), "1");
+        if (isTokenIssueType(issueType)) {
+          postTokenIssueState(node as SceneNode, issueType);
+          return;
+        }
       }
     } catch {
       // ignore — worst case the issue just isn't marked and reappears next scan
@@ -2315,6 +2932,17 @@ async function handleMessage(msg: UiMessage): Promise<void> {
     // Reuse the UI's existing issues:resolved handling to drop the row without a full re-scan.
     // issueType scopes the removal to this one issue (a node can carry a fill AND a stroke issue).
     figma.ui.postMessage({ type: "issues:resolved", resolvedIds: [id], ignoredDelta: 1, issueType });
+    return;
+  }
+
+  // "Keep 14 and ignore this property": drops one line of a token issue, for this exact value only.
+  if (msg.type === "issue:keep") {
+    const issueType = String(msg.issueType || "");
+    if (!isTokenIssueType(issueType)) return;
+    const node = await figma.getNodeByIdAsync(String(msg.id || ""));
+    if (!node || !("setPluginData" in node)) return;
+    keepTokenLine(node as SceneNode, issueType, String(msg.line || ""));
+    postTokenIssueState(node as SceneNode, issueType);
     return;
   }
 
@@ -2327,6 +2955,11 @@ async function handleMessage(msg: UiMessage): Promise<void> {
       const node = await figma.getNodeByIdAsync(id);
       if (node && "setPluginData" in node) {
         (node as SceneNode).setPluginData(ignoreDataKey(issueType), "");
+        if (isTokenIssueType(issueType)) {
+          (node as SceneNode).setPluginData(keepDataKey(issueType), "");
+          postTokenIssueState(node as SceneNode, issueType);
+          return;
+        }
         ok = true;
       }
     } catch {
@@ -2344,6 +2977,7 @@ async function handleMessage(msg: UiMessage): Promise<void> {
         for (const type of ISSUE_TYPES) {
           try {
             node.setPluginData(ignoreDataKey(type), "");
+            if (isTokenIssueType(type)) node.setPluginData(keepDataKey(type), "");
           } catch {
             /* ignore */
           }
