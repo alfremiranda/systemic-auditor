@@ -353,18 +353,36 @@
       .btn:active { transform: translateY(1px); }
       .btn:disabled { opacity: .55; cursor: not-allowed; }
       /* One visible keyboard focus style across the UI (lime on dark is 12:1) */
-      .btn:focus-visible,
-      .btnPrimary:focus-visible,
-      .fixBtn:focus-visible,
-      .fixTrigger:focus-visible,
+      button:focus-visible,
       .fixOption:focus-visible,
-      .supportBtn:focus-visible,
       .statCard:focus-visible,
       .sectionHeader:focus-visible,
       .row:focus-visible,
       .switch:has(input:focus-visible){
         outline: 2px solid var(--lime);
         outline-offset: 2px;
+      }
+      /* These sit flush against a scrolling container that clips anything outside it: ring goes inside the edge */
+      .row:focus-visible,
+      .showMoreBtn:focus-visible,
+      .ignoredRestore:focus-visible{
+        outline-offset: -2px;
+      }
+      /* The issues toolbar has only 2px before .sectionBody clips */
+      .toolbarBtn:focus-visible,
+      .ignoredLink:focus-visible{
+        outline-offset: 0;
+      }
+      /* No visible box of their own: round them so the ring isn't square */
+      .ignoredLink,
+      .ignoredRestore,
+      .ignoredRestoreAll{ border-radius: 4px; }
+      .healthInfoBtn{ border-radius: 999px; }
+      /* Room for the 4px ring when focus scrolls a control to the top or bottom edge */
+      .scrollY,
+      .fixMenu,
+      .ignoredList{
+        scroll-padding-block: 8px;
       }
       /* Health Gauge (single source of truth — 120px) */
       .healthGaugeWrap{
