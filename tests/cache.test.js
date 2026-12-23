@@ -24,7 +24,7 @@ function boot({ storage = {}, nodes = {}, selection = [], collections = [], vars
   const MIXED = Symbol("mixed");
   const callCounts = { collections: 0, vars: 0 };
   const figma = {
-    showUI() {}, mixed: MIXED,
+    showUI() {}, on() {}, mixed: MIXED,
     notify: () => {},
     ui: { resize() {}, postMessage: m => posted.push(m), onmessage: null },
     clientStorage: {

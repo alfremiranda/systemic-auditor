@@ -1,5 +1,5 @@
 <!doctype html><html><head><meta charset="utf-8"><title>harness10</title>
-<style>body{margin:0;background:#222}iframe{border:0;width:440px;height:540px;background:#000;display:block}</style></head>
+<style>body{margin:0;background:#222}iframe{border:0;width:440px;height:640px;background:#000;display:block}</style></head>
 <body><iframe id="f"></iframe>
 <script>
 const log = [];
@@ -43,10 +43,20 @@ window.addEventListener("message", (e) => {
     setTimeout(() => send({ type: "issue:unignored", id: m.id, issueType: m.issueType, ok: sc.unignoreOk !== false }), 2);
   } else if (m.type === "issue:unignoreAll") {
     setTimeout(() => send({ type: "audit-result", issues: sc.afterUnignore || [], ignoredIssues: [], summary: sc.afterUnignoreSummary || { total: 0, scannedElements: 10, elementsWithIssues: 0, ignored: 0 } }), 2);
+  } else if (m.type === "source:usage" && sc.usage) {
+    setTimeout(() => send(Object.assign({ type: "source:usage", key: m.key, ok: true }, sc.usage(m))), sc.usageDelay || 5);
+  } else if (m.type === "source:apply") {
+    setTimeout(() => {
+      const fixed = sc.sourceFixed === undefined ? m.items.length : sc.sourceFixed;
+      send({ type: "source:result", key: m.key, ok: fixed === m.items.length, fixed });
+      if (fixed) send(Object.assign({ type: "audit-result", refresh: true, ignoredIssues: [] }, sc.afterSource));
+    }, 30);
   } else if (m.type === "select-nodes") {
     setTimeout(() => send({ type: "select-nodes:status", status: "done", count: m.ids.length }), 2);
   } else if (m.type === "get-saved-options") {
     setTimeout(() => send({ type: "saved-options", options: sc.savedOptions || null }), 2);
+  } else if (m.type === "get-selection") {
+    if (sc.selection) setTimeout(() => send(Object.assign({ type: "selection" }, sc.selection)), 2);
   } else if (m.type === "resize") {
     F.style.height = m.height + "px"; F.style.width = m.width + "px";
   }
@@ -55,16 +65,15 @@ window.addEventListener("message", (e) => {
 async function load(file, sc) {
   log.length = 0; scenario = sc || {};
   await new Promise(res => { F.onload = res; F.src = (file || "../ui.html") + "?" + Date.now(); });
-  // A hidden/covered window never fires requestAnimationFrame, which ui.html's render path waits on.
-  // Timer-backed rAF keeps results deterministic either way and transitions/animations are disabled so style checks don't depend on paint timing.
+  // A hidden/covered window never fires requestAnimationFrame, so it gets a timer.
+  // transitions/animations are disabled so style checks don't depend on paint timing.
   F.contentWindow.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 16);
   const noMotion = F.contentDocument.createElement("style");
   noMotion.textContent = "*,*::before,*::after{transition:none !important;animation:none !important}";
   F.contentDocument.head.appendChild(noMotion);
   await sleep(150);
 }
-const proOn = async () => {}; // everything is free now; kept so older sections read the same
-const scan = async (wait = 300) => { $("scanBtn").click(); await sleep(wait); };
+const scan = async (wait = 300) => { $("primaryBtn").click(); await sleep(wait); };
 const waitFor = async (fn, ms = 4000) => { const t = Date.now(); while (Date.now() - t < ms) { if (fn()) return true; await sleep(25); } return false; };
 const sent = t => log.filter(m => m.type === t);
 const TOKEN_TYPES = ["HARDCODED_SPACING", "HARDCODED_RADIUS", "UNSTYLED_EFFECT"];
@@ -74,418 +83,478 @@ const tok = (name, text, delta = "") => ({ id: "V:" + name, name, collectionName
 const mkIssue = (id, type, name) => ({ id, type, name: name || type, path: "Frame / " + (name || type) });
 const rec = (id, name) => ({ candidates: [{ id: "V:" + id, name: name || "color/brand", displayName: "Colors / " + (name || "color/brand"), color: "rgba(1,2,3,1)", deltaE: 0.5, score: 3, source: "variable" }], recommendedId: "V:" + id, locked: false, debug: { libraryCollections: 0, libraryVariables: 0 } });
 
-const pressed = id => $(id).getAttribute("aria-pressed") === "true";
 const shown = el => !!el && el.getClientRects().length > 0;
+// ---- Helpers for the v11 screens ----
+const click = async (el, ms = 30) => { (typeof el === "string" ? Q(el) : el).click(); await sleep(ms); };
+const matched = () => waitFor(() => ev("matching.done"), 8000);
+const scanAll = async () => { await scan(60); await matched(); await sleep(80); };
+const screen = () => D().body.dataset.screen;
+const count = (tab) => Number(Q(`#${tab === "ready" ? "tabReady" : "tabChoice"} b`).textContent);
+const rows = () => QA("#list .row");
+const names = () => QA("#list .row .rowName").map((n) => n.textContent);
+const rowOf = (key) => QA("#list .row").find((r) => r.dataset.issue === key);
+const group = (name) => QA("#list .row.group").find((r) => r.querySelector(".rowName").textContent === name);
+const fixOf = (key) => rowOf(key).querySelector(".fix");
+const tokens = (key) => Array.from(rowOf(key).querySelectorAll(".token"));
+const items = () => QA(".menu .menuItem");
+const itemText = () => items().map((i) => i.textContent);
+const menuPick = async (label, ms = 40) => { await click(items().find((i) => i.querySelector(".menuLabel").textContent === label), ms); };
+const more = async (label) => { await click("#moreBtn"); if (label) await menuPick(label); };
+const primary = () => shown($("primaryBtn")) ? $("primaryBtn").textContent : "";
+const key = (name, target = D().activeElement) => target.dispatchEvent(new (W().KeyboardEvent)("keydown", { key: name, bubbles: true, cancelable: true }));
+const size = async (w, h) => { F.style.width = w + "px"; F.style.height = h + "px"; await sleep(50); };
+const sideways = () => Q("#main").scrollWidth > Q("#main").clientWidth || QA("#top *, #main *, #bottom *").filter(shown).some((e) => !e.closest(".srOnly") && e.id !== "scanNotes" && !e.closest(".rowTypes, .rowName") && e.getBoundingClientRect().right > W().innerWidth + 1);
+const csvOf = async () => {
+  let csv = "";
+  const origBlob = W().Blob;
+  W().Blob = function (parts) { csv = parts.join(""); return new origBlob(parts); };
+  await more("Export CSV");
+  W().Blob = origBlob;
+  return csv.split("\r\n");
+};
 
 window.T = {};
 const results = [];
 const check = (name, cond, detail) => results.push({ name, pass: !!cond, detail: cond ? undefined : detail });
+// Every section loads its own page, so ?only=1,4b,18 can run a part of them in a separate browser.
+const only = (new URLSearchParams(location.search).get("only") || "").split(",").filter(Boolean);
 async function section(name, fn) {
+  if (only.length && !only.includes(name.split(".")[0])) return;
+  await size(440, 640);
   try { await fn(); } catch (e) { check("SECTION THREW: " + name, false, String(e && e.stack || e)); }
 }
 
 T.all = async function () {
   results.length = 0;
 
-  await section("1. Multi-select filter chips", async () => {
-    await load(); await proOn();
-    scenario = { issues: [mkIssue("1:1","ROGUE_FILL"), mkIssue("1:2","ROGUE_STROKE"), mkIssue("1:3","UNSTYLED_TEXT")], candidates: (m) => rec(m.id) };
-    await scan();
-    $("filterFills").click(); await sleep(30);
-    $("filterStrokes").click(); await sleep(30);
-    check("Fills + Strokes can both be active", pressed("filterFills") && pressed("filterStrokes") && !$("filterAll").hidden, "");
-    check("chips that weren't clicked stay unpressed", !pressed("filterText") && !pressed("filterDetached"), "");
-    check("the toolbar says how many are shown", $("shownCount").textContent === "2 of 3", $("shownCount").textContent);
-    check("list shows only the 2 active-type issues", D().querySelectorAll("#list .row").length === 2, "rows=" + D().querySelectorAll("#list .row").length);
-    $("filterAll").click(); await sleep(30);
-    check("Show all clears the filters and hides itself", !pressed("filterFills") && !pressed("filterStrokes") && $("filterAll").hidden, "");
-    check("Show all brings every issue back", D().querySelectorAll("#list .row").length === 3, "");
+  await section("1. Type filter", async () => {
+    await load(undefined, { issues: [mkIssue("1:1","ROGUE_FILL"), mkIssue("1:2","ROGUE_STROKE"), mkIssue("1:3","UNSTYLED_TEXT")], candidates: (m) => rec(m.id) });
+    await scanAll();
+    await click("#typeBtn");
+    check("the menu lists the types that have issues, with their counts", itemText().join() === "All types3,Text1,Fills1,Strokes1", itemText().join());
+    await menuPick("Fills");
+    check("it stays open, so several types can be picked", !!Q(".menu") && names().join() === "ROGUE_FILL", names().join());
+    await menuPick("Strokes");
+    check("two types show together", names().join() === "ROGUE_FILL,ROGUE_STROKE", names().join());
+    check("the button says how many are on", $("typeLabel").textContent === "2 types", $("typeLabel").textContent);
+    check("checked types say so to screen readers", items().map((i) => i.getAttribute("aria-checked")).join() === "false,false,true,true", "");
+    check("the tab and the green button count what's shown", count("ready") === 2 && primary() === "Fix 2 issues", count("ready") + " " + primary());
+    await menuPick("All types");
+    check("All types brings everything back and closes the menu", rows().length === 3 && !Q(".menu") && $("typeLabel").textContent === "All types", rows().length);
   });
 
-  await section("2. Sort modes", async () => {
-    await load(); await proOn();
-    scenario = { issues: [mkIssue("2:1","ROGUE_FILL","Zebra"), mkIssue("2:2","DETACHED_INSTANCE","Apple"), mkIssue("2:3","UNSTYLED_TEXT","Mango")], candidates: (m) => rec(m.id) };
-    await scan();
-    const namesInOrder = () => QA("#list .row .name").map(n => n.textContent);
-    check("default sort is scan order", JSON.stringify(namesInOrder()) === JSON.stringify(["Zebra","Apple","Mango"]), namesInOrder().join(","));
-    $("sortBtn").click(); await sleep(30);
-    check("sort menu opens", $("sortMenu").classList.contains("isOpen"), "");
-    Q('.fixOption[data-sort="name"]').click(); await sleep(30);
-    check("sort by name orders alphabetically", JSON.stringify(namesInOrder()) === JSON.stringify(["Apple","Mango","Zebra"]), namesInOrder().join(","));
-    check("sort menu closes after picking", !$("sortMenu").classList.contains("isOpen"), "");
-    $("sortBtn").click(); await sleep(30);
-    Q('.fixOption[data-sort="type"]').click(); await sleep(30);
-    check("sort by type groups DETACHED before TEXT before FILL", JSON.stringify(namesInOrder()) === JSON.stringify(["Apple","Mango","Zebra"]), namesInOrder().join(","));
+  await section("2. Sort", async () => {
+    await load(undefined, { issues: [mkIssue("2:1","ROGUE_FILL","Zebra"), mkIssue("2:2","DETACHED_INSTANCE","Mango"), mkIssue("2:3","UNSTYLED_TEXT","Apple")], candidates: (m) => rec(m.id) });
+    await scanAll();
+    check("scan order at first", names().join() === "Zebra,Mango,Apple", names().join());
+    await more("Sort");
+    check("Sort opens the choices in the same place", itemText().join() === "Scan order,Type,Name", itemText().join());
+    await menuPick("Name");
+    check("by name", names().join() === "Apple,Mango,Zebra" && !Q(".menu"), names().join());
+    await more("Sort"); await menuPick("Type");
+    check("by type: detached, text, fill", names().join() === "Mango,Apple,Zebra", names().join());
+    await click("#moreBtn");
+    check("the menu says which order is on", itemText().includes("SortType"), itemText().join());
   });
 
-  await section("3. Candidate preview and per-row Fix (free for everyone)", async () => {
-    await load();
-    scenario = { issues: [mkIssue("3:1","ROGUE_FILL")], candidates: (m) => rec(m.id, "brand/primary") };
-    await scan();
-    await waitFor(() => sent("autofix:candidates").length >= 1);
-    check("rows request candidates without any entitlement handshake", sent("autofix:candidates").length >= 1 && sent("pro:get-entitlements").length === 0, "");
-    await sleep(150);
-    const trig = Q('.fixTrigger[data-issue-key="3:1:fill"]');
-    check("row shows the real candidate name", trig && /brand\/primary/.test(trig.textContent), trig && trig.textContent);
-    check("candidate trigger is enabled", trig && trig.disabled === false, "");
-    const fixBtn3 = Q('.fixBtn[data-issue-key="3:1:fill"]');
-    check("Fix button is enabled once a candidate is selected", fixBtn3 && fixBtn3.disabled === false, "");
-    fixBtn3.click();
-    await waitFor(() => sent("autofix:apply").length >= 1);
+  await section("3. A row: match, Fix, show on canvas", async () => {
+    await load(undefined, { issues: [mkIssue("3:1","ROGUE_FILL","Header")], candidates: (m) => rec(m.id, "brand/primary") });
+    await scanAll();
+    check("the row shows the token", tokens("3:1:fill")[0].textContent === "brand/primary" && tokens("3:1:fill")[0].dataset.match === "exact", tokens("3:1:fill")[0].textContent);
+    await click(rowOf("3:1:fill"));
+    check("clicking the row shows the layer on the canvas", sent("select-node").length === 1 && sent("select-node")[0].id === "3:1", "");
+    key("Enter", rowOf("3:1:fill")); await sleep(20);
+    check("so does Enter", sent("select-node").length === 2, "");
+    await click(fixOf("3:1:fill"), 0);
     const apply = sent("autofix:apply")[0];
-    check("clicking Fix sends autofix:apply with the recommended candidate", apply && apply.id === "3:1" && apply.candidateId === "V:3:1", JSON.stringify(apply));
-    check("no purchase page is opened anywhere", sent("open-external").length === 0, "");
+    check("Fix sends the recommended match", apply && apply.id === "3:1" && apply.issueType === "ROGUE_FILL" && apply.kind === "fill" && apply.candidateId === "V:3:1", JSON.stringify(apply));
+    check("and doesn't also move the canvas", sent("select-node").length === 2, "");
+    check("it says it's working", fixOf("3:1:fill").textContent === "Fixing…" && fixOf("3:1:fill").disabled, "");
+    send({ type: "autofix:result", id: "3:1", issueType: "ROGUE_FILL", kind: "fill", ok: false, error: "x" }); await sleep(30);
+    check("a failed fix can be tried again", fixOf("3:1:fill").textContent === "Fix" && !fixOf("3:1:fill").disabled, "");
+    send({ type: "autofix:result", id: "3:1", issueType: "ROGUE_FILL", kind: "fill", ok: true }); await sleep(120);
+    check("a fixed row goes, and the last one leaves All clear", screen() === "clear" && $("title").textContent === "All clear", screen() + " " + $("title").textContent);
+    check("nothing opens a web page by itself", sent("open-external").length === 0, "");
+    await more("Support Systemic");
+    check("Support opens the donation page", sent("open-external").length === 1 && /^https:\/\/ko-fi\.com\//.test(sent("open-external")[0].url), "");
   });
 
-  await section("4. Ignore-list", async () => {
-    await load(); await proOn();
+  await section("4. Ignored issues", async () => {
     // 4:1 carries BOTH a fill and a stroke issue; ignoring one must not hide the other.
-    scenario = { issues: [mkIssue("4:1","ROGUE_FILL","Card"), mkIssue("4:1","ROGUE_STROKE","Card"), mkIssue("4:2","ROGUE_FILL","Other")], candidates: (m) => rec(m.id) };
-    await scan();
-    const rowCount = () => D().querySelectorAll("#list .row").length;
-    check("3 issues rendered", rowCount() === 3, "rows=" + rowCount());
-    const ignoreBtn = Q('.row[data-issue-id="4:1"] .ignoreBtn');
-    check("ignore button exists on the row", !!ignoreBtn, "");
-    ignoreBtn.click();
-    await waitFor(() => rowCount() === 2);
-    check("ignoring one issue removes only that issue (the node's other issue stays)", rowCount() === 2 && sent("issue:ignore").length === 1, "rows=" + rowCount());
-    check("issue:ignore carries the issue type", sent("issue:ignore")[0].issueType === "ROGUE_FILL", JSON.stringify(sent("issue:ignore")[0]));
-    check("'N ignored' toggle appears, panel starts collapsed", $("ignoredLink").style.display !== "none" && /^1 ignored$/.test($("ignoredLink").textContent) && $("ignoredPanel").hidden === true, $("ignoredLink").textContent);
-    $("ignoredLink").click();
-    await sleep(30);
-    check("clicking the toggle opens the panel listing the ignored issue", $("ignoredPanel").hidden === false && D().querySelectorAll("#ignoredList .ignoredRow").length === 1 && /Card/.test($("ignoredList").textContent) && /Fill/.test($("ignoredList").textContent) && $("ignoredLink").getAttribute("aria-expanded") === "true", $("ignoredList").textContent);
-    Q("#ignoredList .ignoredRestore").click();
-    await waitFor(() => rowCount() === 3);
-    check("Restore puts the issue back, hides toggle + panel, posts issue:unignore", rowCount() === 3 && sent("issue:unignore").length === 1 && $("ignoredLink").style.display === "none" && $("ignoredPanel").hidden === true, "rows=" + rowCount());
-    check("filter chips reflect the restored issue (2 fills, 1 stroke)", $("statFills").textContent === "2" && $("statStrokes").textContent === "1", $("statFills").textContent + "/" + $("statStrokes").textContent);
+    await load(undefined, { issues: [mkIssue("4:1","ROGUE_FILL","Card"), mkIssue("4:1","ROGUE_STROKE","Card"), mkIssue("4:2","ROGUE_FILL","Other")], candidates: (m) => rec(m.id) });
+    await scanAll();
+    await click("#moreBtn");
+    check("nothing ignored: the menu doesn't list it", !itemText().some((t) => /Ignored/.test(t)), itemText().join());
+    await click("#moreBtn");
+    await click(tokens("4:1:fill")[0]);
+    await menuPick("Ignore this fill"); await waitFor(() => rows().length === 2);
+    check("ignoring removes only that issue of the layer", rows().length === 2 && !!rowOf("4:1:stroke") && sent("issue:ignore")[0].issueType === "ROGUE_FILL", rows().length);
+    await more("Ignored issues");
+    check("Ignored issues has its own page", screen() === "ignored" && $("crumbName").textContent === "Ignored issues" && !shown($("header")), screen());
+    check("a row says which layer and value", rows().length === 1 && rows()[0].querySelector(".rowName").textContent === "Card" && /Ignored$/.test(rows()[0].querySelector(".value").textContent), rows()[0] && rows()[0].textContent);
+    await click(".restore"); await waitFor(() => screen() === "list");
+    check("restoring the last one goes back to the list, with the issue in it", rows().length === 3 && sent("issue:unignore").length === 1, rows().length);
+    await matched();
+    check("and it's ready to fix again", count("ready") === 3, count("ready"));
 
-    // Restore-all path: panel populated straight from the scan's ignoredIssues, then re-scan on restore all.
-    scenario.ignoredIssues = [mkIssue("4:3","UNSTYLED_TEXT","Title"), mkIssue("4:4","ROGUE_STROKE","Divider")];
-    scenario.afterUnignore = [mkIssue("4:3","UNSTYLED_TEXT","Title"), mkIssue("4:4","ROGUE_STROKE","Divider")];
-    scenario.afterUnignoreSummary = { total: 2, unstyledText: 1, rogueStrokes: 1, scannedElements: 10, elementsWithIssues: 2, ignored: 0 };
     scenario.issues = [];
-    await scan();
-    check("scan result's ignoredIssues populate the toggle count", /^2 ignored$/.test($("ignoredLink").textContent), $("ignoredLink").textContent);
-    $("ignoredLink").click();
-    await sleep(30);
-    check("panel lists both ignored issues", D().querySelectorAll("#ignoredList .ignoredRow").length === 2, "");
-    check("with only ignored issues left, no empty list, sort or select", ["issuesBox", "sortBtnWrap", "selectAllWrap"].every(i => $(i).offsetParent === null) && $("exportBtn").offsetParent !== null, "");
-    $("ignoredRestoreAll").click();
-    await waitFor(() => rowCount() === 2);
-    check("Restore all re-scans and brings everything back", rowCount() === 2 && sent("issue:unignoreAll").length === 1 && $("ignoredLink").style.display === "none", "rows=" + rowCount());
-    check("and the list comes back with them", $("issuesBox").offsetParent !== null && $("sortBtnWrap").offsetParent !== null, "");
+    scenario.ignoredIssues = [mkIssue("4:3","UNSTYLED_TEXT","Title"), mkIssue("4:4","ROGUE_STROKE","Divider")];
+    scenario.afterUnignore = scenario.ignoredIssues;
+    scenario.afterUnignoreSummary = { total: 2, scannedElements: 10, elementsWithIssues: 2, ignored: 0 };
+    await click("#scanAgainBtn", 200);
+    check("with only ignored issues left it's all clear, and they can be reached", screen() === "clear" && shown($("clearIgnoredBtn")) && $("clearIgnoredBtn").textContent === "See 2 ignored issues", $("clearIgnoredBtn").textContent);
+    await click("#clearIgnoredBtn");
+    check("the page lists both", rows().length === 2, rows().length);
+    await click("#crumbAction"); await waitFor(() => screen() === "list");
+    check("Restore all scans again and brings everything back", sent("issue:unignoreAll").length === 1 && rows().length === 2, rows().length);
   });
 
   await section("4b. Restore of a deleted layer", async () => {
-    await load(); await proOn();
-    scenario = { issues: [], ignoredIssues: [mkIssue("4b:1","ROGUE_FILL","Gone")], unignoreOk: false };
-    await scan();
-    $("ignoredLink").click();
-    await sleep(30);
-    Q("#ignoredList .ignoredRestore").click();
-    await sleep(150);
-    check("restoring a missing layer drops it from the panel without adding an issue", D().querySelectorAll("#list .row").length === 0 && $("ignoredLink").style.display === "none", "");
+    await load(undefined, { issues: [], ignoredIssues: [mkIssue("4b:1","ROGUE_FILL","Gone")], unignoreOk: false });
+    await scan(150);
+    await click("#clearIgnoredBtn"); await click(".restore", 150);
+    check("a missing layer leaves the list without adding an issue", screen() === "clear" && !shown($("clearIgnoredBtn")), screen());
   });
 
-  await section("5. Cancel a running scan", async () => {
-    await load(); await proOn();
-    scenario = { auditCancelCheck: true };
-    $("scanBtn").click();
-    await sleep(50);
-    check("Cancel Scan button appears while scanning", W().getComputedStyle($("scanCancelBtn").closest(".loadingContent")).display !== "none", "");
-    $("scanCancelBtn").click();
-    await waitFor(() => sent("audit-result").some(r => r.canceled));
-    check("run-audit:cancel is sent and a canceled audit-result is handled", sent("run-audit:cancel").length === 1, "");
-    await sleep(150);
-    check("status shows canceled, not completed", /canceled/i.test($("statusTitle").textContent), $("statusTitle").textContent);
-    check("Scan button re-enabled after cancel", !$("scanBtn").disabled, "");
+  await section("5. Scanning and canceling", async () => {
+    await load(undefined, { auditCancelCheck: true });
+    await click("#primaryBtn", 30);
+    check("the scanning screen replaces the checks", screen() === "scanning" && shown($("skeleton")) && !shown($("startPanel")) && !primary(), screen());
+    send({ type: "audit:progress", processed: 1240, total: 3000, name: "x" }); await sleep(30);
+    check("it says how far it is", $("detail").textContent === "1,240 of 3,000 layers" && Q("#ring .arc").getAttribute("stroke-dasharray") === "41 100", $("detail").textContent);
+    check("Cancel is the only button at the top", shown($("cancelBtn")) && !shown($("scanAgainBtn")) && !shown($("moreBtn")), "");
+    await click("#cancelBtn", 0);
+    check("Cancel answers at once", $("cancelBtn").disabled && sent("run-audit:cancel").length === 1, "");
+    await waitFor(() => screen() === "clear");
+    check("a canceled scan never says All clear", $("title").textContent === "Scan canceled" && !/uses your tokens/.test($("clearPanel").textContent) && !$("mosaic").classList.contains("play"), $("title").textContent);
+    check("and can start again", primary() === "Scan selection" && !$("primaryBtn").disabled, primary());
+
+    await load(); await click("#primaryBtn", 100);
+    send({ type: "audit-result", issues: [mkIssue("5:1","ROGUE_FILL")], ignoredIssues: [], summary: { total: 1, scannedElements: 60, elementsWithIssues: 17 }, canceled: true }); await sleep(60);
+    check("a canceled scan with issues shows them and says so", screen() === "list" && $("detail").textContent === "Scan canceled · 17 of 60 elements", $("detail").textContent);
   });
 
-  await section("6. Select N on canvas", async () => {
-    await load(); await proOn();
-    scenario = { issues: [mkIssue("6:1","ROGUE_FILL"), mkIssue("6:2","ROGUE_STROKE")], candidates: (m) => rec(m.id) };
-    await scan();
-    $("filterFills").click(); await sleep(30);
-    $("selectAllBtn").click(); await sleep(30);
-    const sel = sent("select-nodes")[0];
-    check("select-all sends only the filtered ids", sel && JSON.stringify(sel.ids) === JSON.stringify(["6:1"]), sel && JSON.stringify(sel.ids));
+  await section("6. Select on canvas", async () => {
+    await load(undefined, { issues: [mkIssue("6:1","ROGUE_FILL"), mkIssue("6:2","ROGUE_STROKE"), mkIssue("6:3","UNSTYLED_TEXT")], candidates: (m) => m.kind === "text" ? { candidates: [] } : rec(m.id) });
+    await scanAll();
+    await click("#typeBtn"); await menuPick("Fills");
+    const ends = QA(".menu .menuValue").map((v) => Math.round(v.getBoundingClientRect().right));
+    check("the counts line up, checked or not", ends.length > 1 && new Set(ends).size === 1 && QA(".menu svg.menuCheck").length === 1, ends.join());
+    key("Escape");
+    await more("Select all on canvas");
+    check("it selects what the filter shows", JSON.stringify(sent("select-nodes")[0].ids) === '["6:1"]', JSON.stringify(sent("select-nodes")));
+    await click("#typeBtn"); await menuPick("All types");
+    await click("#tabChoice"); await more("Select all on canvas");
+    check("and what the open tab shows", JSON.stringify(sent("select-nodes")[1].ids) === '["6:3"]', JSON.stringify(sent("select-nodes")));
   });
 
   await section("7. Export CSV", async () => {
-    await load(); await proOn();
-    scenario = { issues: [mkIssue("7:1","ROGUE_FILL","Card BG"), mkIssue("7:2","DETACHED_INSTANCE","Icon")], candidates: (m) => rec(m.id) };
-    await scan();
+    await load(undefined, { issues: [mkIssue("7:1","ROGUE_FILL","Card, \"BG\""), mkIssue("7:2","DETACHED_INSTANCE","Icon")], ignoredIssues: [mkIssue("7:3","ROGUE_FILL","Old")], candidates: (m) => rec(m.id) });
+    await scanAll();
     W().eval(`document.createElement = new Proxy(document.createElement.bind(document), { apply(target, thisArg, args) { const el = target(...args); if (args[0] === 'a') { window.__lastAnchor = el; el.click = () => { window.__anchorClicked = true; }; } return el; } });`);
-    $("exportBtn").click();
-    await sleep(50);
+    const lines = await csvOf();
     const anchor = W().eval("window.__lastAnchor");
-    check("export creates a download anchor with a CSV filename", anchor && /\.csv$/.test(anchor.download), anchor && anchor.download);
-    check("export triggers the (stubbed) anchor click without a real download", W().eval("window.__anchorClicked") === true, "");
+    check("it downloads a file named after the day", anchor && /^systemic-audit-\d{4}-\d\d-\d\d\.csv$/.test(anchor.download) && W().eval("window.__anchorClicked") === true, anchor && anchor.download);
+    check("commas and quotes in names are escaped", lines[1].includes('"Card, ""BG"""'), lines[1]);
+    check("ignored issues are in it, marked", lines.length === 4 && lines[3].startsWith("7:3,ROGUE_FILL") && lines[3].endsWith(",true") && lines[1].endsWith(",false"), lines[3]);
   });
 
-  await section("8. Summary card: score, coverage and the info tooltip", async () => {
-    await load(); await proOn();
-    scenario = { issues: [mkIssue("8:1","ROGUE_FILL")], summary: { total: 1, rogueFills: 1, scannedElements: 4, elementsWithIssues: 1, ignored: 0 } };
-    await scan();
-    check("title counts the issues", $("statusTitle").textContent === "1 issue", $("statusTitle").textContent);
-    check("detail says coverage and health", $("statusSubText").textContent === "on 1 of 4 elements · 75% healthy", $("statusSubText").textContent);
-    check("the ring shows the same score", $("healthValue").textContent === "75%" && Q('#healthRing [data-role="active"]').getAttribute("stroke-dasharray") === "75 100", $("healthValue").textContent);
-    $("scanInfoBtn").focus();
-    await sleep(400);
-    const after = W().getComputedStyle($("scanNotes")).opacity;
-    check("info tooltip becomes visible on focus", after === "1", "after=" + after);
-    check("tooltip explains the formula", /audited elements/.test($("scanNotes").textContent), $("scanNotes").textContent);
+  await section("8. Header: score, coverage and the explanation", async () => {
+    await load(undefined, { issues: [mkIssue("8:1","ROGUE_FILL")], summary: { total: 1, scannedElements: 4, elementsWithIssues: 1, ignored: 0 }, candidates: (m) => rec(m.id) });
+    await scanAll();
+    check("title counts the issues", $("title").textContent === "1 issue", $("title").textContent);
+    check("detail says where", $("detail").textContent === "1 of 4 elements", $("detail").textContent);
+    check("the ring shows the score", $("score").textContent === "75%" && Q("#ring .arc").getAttribute("stroke-dasharray") === "75 100", $("score").textContent);
+    check("Scan again is outlined, so there's one green button", shown($("scanAgainBtn")) && !$("scanAgainBtn").classList.contains("primary") && QA(".btn.primary").filter(shown).length === 1, "");
 
     await load(undefined, { issues: [], summary: { total: 0, scannedElements: 5, elementsWithIssues: 0, ignored: 0 } });
-    await scan();
-    check("a clean scan says so and hides the list", $("statusTitle").textContent === "No issues" && $("statusSubText").textContent === "5 elements checked · 100% healthy" && !shown($("list")), $("statusTitle").textContent + " / " + $("statusSubText").textContent);
-    await load(undefined, { issues: [], ignoredIssues: [mkIssue("8:2","ROGUE_FILL")] });
-    await scan();
-    check("with only ignored issues left, they can still be reached", shown($("ignoredLink")), "");
+    await scan(120);
+    check("a clean scan says All clear and celebrates", $("title").textContent === "All clear" && $("detail").textContent === "5 of 5 elements healthy" && $("score").textContent === "100%" && $("mosaic").classList.contains("play"), $("title").textContent + " / " + $("detail").textContent);
+    check("the checks fall into the start screen's grid, the mark last", QA("#mosaic .tile").length === 8 && QA("#mosaic .tile.off").length === 0 && Q("#mosaic .tile:nth-child(8)").classList.contains("done") && !/checks were on/.test($("clearText").textContent), $("clearText").textContent);
+    await sleep(2500);
+    check("once", !$("mosaic").classList.contains("play") && shown($("mosaic")), $("mosaic").className);
+    check("and offers the next scan in green", primary() === "Scan selection" && !shown($("scanAgainBtn")), primary());
+    await load(undefined, { issues: [], summary: { total: 0, scannedElements: 0, elementsWithIssues: 0, ignored: 0 } });
+    await scan(120);
+    check("and has no tiles", !shown($("mosaic")), "");
+    check("an empty frame is not a success", $("title").textContent === "Nothing to check" && !$("mosaic").classList.contains("play"), $("title").textContent);
   });
 
-  await section("9. Scanner options persistence", async () => {
-    await load(undefined, { savedOptions: { scanChildren: false, checkRogueFills: true, checkRogueStrokes: false, checkDetached: true, checkTextStyles: false } });
-    await sleep(200);
-    check("saved options are applied to checkboxes on load", $("includeChildren").checked === false && $("rogueStrokes").checked === false && $("detachedInstances").checked === true, JSON.stringify({inc: $("includeChildren").checked, strokes: $("rogueStrokes").checked, det: $("detachedInstances").checked}));
-    check("the checks count follows the saved options", $("checksCount").textContent === "6 of 9 on" && $("checksBtnLabel").textContent === "6 checks", $("checksCount").textContent + " / " + $("checksBtnLabel").textContent);
+  await section("9. Checks: what to look for", async () => {
+    await load(undefined, { savedOptions: { scanChildren: false, checkRogueFills: true, checkRogueStrokes: false, checkDetached: true, checkTextStyles: false }, issues: [mkIssue("9:1","ROGUE_FILL")], candidates: (m) => rec(m.id) });
+    check("saved options are applied", !$("includeChildren").checked && !$("rogueStrokes").checked && $("detachedInstances").checked, "");
+    check("the label says how many are on", $("checksLabel").textContent === "Look for · 5 of 7", $("checksLabel").textContent);
     log.length = 0;
-    $("rogueFills").checked = false;
-    $("rogueFills").dispatchEvent(new Event("change", { bubbles: true }));
-    await sleep(400);
-    const saved = sent("options:save")[0];
-    check("changing a checkbox sends options:save (debounced)", saved && saved.options.checkRogueFills === false, saved && JSON.stringify(saved.options));
+    await click($("rogueFills").closest("label"), 0); await sleep(400);
+    check("a change is saved", sent("options:save").length === 1 && sent("options:save")[0].options.checkRogueFills === false && Object.keys(sent("options:save")[0].options).length === 9, JSON.stringify(sent("options:save")));
+    for (const id of ["detachedInstances", "hardcodedSpacing", "hardcodedRadius", "unstyledEffects"]) await click($(id).closest("label"), 0);
+    check("with nothing to look for it can't scan, and says why", $("primaryBtn").disabled && primary() === "Turn on something to look for", primary());
+    await click($("rogueFills").closest("label"));
+    await scanAll();
+    check("the scan gets the options", sent("run-audit")[0].options.checkRogueFills === true && sent("run-audit")[0].options.ignoreDocLayers === true && sent("run-audit")[0].options.scanChildren === false, JSON.stringify(sent("run-audit")[0].options));
+    await click("#moreBtn");
+    check("the menu says how many checks are on", itemText()[0] === "Checks1 of 7", itemText()[0]);
+    await menuPick("Checks");
+    check("Checks opens them with a way back", screen() === "start" && shown($("crumbs")) && $("crumbName").textContent === "Checks" && primary() === "Scan selection", screen());
+    await click("#backBtn");
+    check("and going back keeps the results", screen() === "list" && rows().length === 1, screen());
   });
 
-  await section("10. Regressions: sort menu survives a resize", async () => {
-    await load(); await proOn();
-    scenario = { issues: [mkIssue("10:1","ROGUE_FILL"), mkIssue("10:2","UNSTYLED_TEXT")], candidates: (m) => rec(m.id) };
-    await scan(500);
-    // sort menu must survive a window resize (the app's own figma.ui.resize() fires real resize events)
-    $("sortBtn").click();
-    await sleep(30);
-    const opened = $("sortMenu").classList.contains("isOpen");
-    W().dispatchEvent(new (W().Event)("resize"));
-    await sleep(30);
-    check("sort menu opens", opened, "");
-    check("sort menu stays open across a resize event", $("sortMenu").classList.contains("isOpen"), "");
-    $("sortBtn").click();
+  await section("9b. The start screen follows the selection", async () => {
+    const pick = async (count, noun = "frame", names = [], pageEmpty = false) => { send({ type: "selection", count, noun, names, pageEmpty }); await sleep(20); };
+    const mark = () => $("pickMark").dataset.picked;
+    await load(undefined, { selection: { count: 0, noun: "layer", names: [], pageEmpty: false } });
+    check("with nothing selected it offers the whole page", sent("get-selection").length === 1 && $("title").textContent === "Select something" && $("detail").textContent === "Or scan the whole page" && primary() === "Scan this page" && mark() === "false" && !shown($("notice")), $("title").textContent + " / " + primary());
+    await pick(3, "frame", ["Login", "Home", "<b>Cart</b>"]);
+    check("a selection shows its count, its names and what the button will do", $("title").textContent === "3 frames selected" && $("detail").textContent === "Login, Home, <b>Cart</b>" && primary() === "Scan 3 frames" && mark() === "true", $("title").textContent + " / " + $("detail").textContent);
+    await pick(1, "section", ["Checkout"]);
+    check("one is singular", $("title").textContent === "1 section selected" && primary() === "Scan 1 section", $("title").textContent);
+    await pick(1240, "layer", ["A", "B", "C"]);
+    check("a long selection says how many names are left out", $("detail").textContent === "A, B, C and 1,237 more" && primary() === "Scan 1,240 layers", $("detail").textContent);
+    await pick(0, "layer", [], true);
+    check("an empty page has nothing to scan", primary() === "Nothing to scan" && $("primaryBtn").disabled && $("title").textContent === "This page is empty", primary());
+
+    const cells = QA(".checkPills > *").map((c) => c.getBoundingClientRect());
+    const cols = new Set(cells.map((c) => Math.round(c.left))).size, lines = new Set(cells.map((c) => Math.round(c.top))).size;
+    check("the checks and the clear button are a grid of 4 by 2, the button last", cells.length === 8 && cols === 4 && lines === 2 && new Set(cells.map((c) => Math.round(c.width) + "x" + Math.round(c.height))).size === 1 && Q(".checkPills").lastElementChild === $("allChecksBtn"), cols + "x" + lines);
+    check("and every label fits its pill", QA(".checkFace, #allChecksBtn").every((f) => f.scrollWidth <= f.clientWidth), "");
+    const label = $("checksLabel").getBoundingClientRect(), panel = $("startPanel").getBoundingClientRect();
+    check("Look for sits in the middle of its divider", Math.abs((label.left + label.right) / 2 - (panel.left + panel.right) / 2) < 1 && QA("#startPanel .divider").length === 2, "");
+    await pick(2, "frame", ["Login", "Home"]);
+    log.length = 0;
+    await click("#allChecksBtn", 0); await sleep(350);
+    check("Clear all turns every check off, and saves it", QA(".checkPill input").every((i) => !i.checked) && $("includeChildren").checked && $("allChecksBtn").textContent === "Select all" && $("primaryBtn").disabled && sent("options:save").length === 1, $("allChecksBtn").textContent);
+    await click("#allChecksBtn");
+    check("and Select all turns them back on", QA(".checkPill input").every((i) => i.checked) && $("allChecksBtn").textContent === "Clear all" && primary() === "Scan 2 frames", primary());
+    const face = (id) => W().getComputedStyle($(id).nextElementSibling);
+    await click($("rogueFills").closest("label"));
+    check("on is tinted in the type's color, off is dashed", face("rogueStrokes").borderStyle === "solid" && face("rogueStrokes").backgroundColor !== face("rogueFills").backgroundColor && face("rogueStrokes").borderColor !== face("unstyledEffects").borderColor && face("rogueFills").borderStyle === "dashed", face("rogueStrokes").backgroundColor);
+
+    Object.assign(scenario, { issues: [mkIssue("9b:1", "ROGUE_FILL")], candidates: (m) => rec(m.id) });
+    await scanAll();
+    check("a selection is scanned as it is", sent("run-audit").length === 1 && !("scope" in sent("run-audit")[0]) && screen() === "list" && !shown($("pickMark")), JSON.stringify(sent("run-audit")));
+    await pick(0);
+    check("selecting something else leaves the results alone", screen() === "list" && $("title").textContent === "1 issue", $("title").textContent);
+    await more("Checks");
+    check("from the results, nothing selected means the same area again", primary() === "Scan again", primary());
+    await click("#backBtn"); await click("#scanAgainBtn");
+    check("and so does Scan again", sent("run-audit")[1].scope === "last", JSON.stringify(sent("run-audit")[1]));
+    await load(undefined, { selection: { count: 0, noun: "layer", names: [], pageEmpty: false }, issues: [] });
+    await scan(120);
+    check("the whole page is asked for by name", sent("run-audit")[0].scope === "page" && screen() === "clear" && primary() === "Scan this page", JSON.stringify(sent("run-audit")));
+    await pick(1, "frame", ["Home"]);
+    check("All clear follows the selection too", primary() === "Scan 1 frame" && $("title").textContent === "All clear", primary());
+    await load(undefined, { auditCancelCheck: true }); await click("#primaryBtn", 0); send({ type: "audit-error", message: "Boom" }); await sleep(30);
+    await pick(1, "frame", ["Home"]);
+    check("an old message goes away with the next selection", !shown($("notice")), "");
+    for (const [w, h] of [[440, 400], [360, 360]]) {
+      await size(w, h);
+      const m = Q("#main");
+      check(`at ${w}x${h} every label fits its pill`, QA(".checkFace, #allChecksBtn").every((f) => f.scrollWidth <= f.clientWidth), "");
+      check(`at ${w}x${h} the button stays in view`, $("bottom").getBoundingClientRect().bottom <= W().innerHeight + 0.5 && !sideways() && (h < 400 || m.scrollHeight <= m.clientHeight), m.scrollHeight + "/" + m.clientHeight);
+    }
+    await size(440, 640);
   });
 
-  await section("11. Regression: stuck-importing rows must not starve the matching queue", async () => {
-    await load(); await proOn();
+  await section("10. Menus and keyboard", async () => {
+    await load(undefined, { issues: [mkIssue("10:1","ROGUE_FILL"), mkIssue("10:2","UNSTYLED_TEXT")], candidates: (m) => rec(m.id) });
+    await scanAll();
+    $("moreBtn").focus(); await click("#moreBtn");
+    check("opening a menu moves the focus into it", D().activeElement === items()[0] && $("moreBtn").getAttribute("aria-expanded") === "true", "");
+    // Figma's own figma.ui.resize() fires real resize events in the plugin.
+    W().dispatchEvent(new (W().Event)("resize")); await sleep(30);
+    check("a menu stays open across a resize", !!Q(".menu"), "");
+    items()[0].focus(); key("ArrowDown");
+    check("arrows move through it", D().activeElement === items()[1], "");
+    key("End");
+    check("End goes to the last", D().activeElement === items().pop(), "");
+    key("Escape"); await sleep(20);
+    check("Escape closes it and gives the focus back", !Q(".menu") && D().activeElement === $("moreBtn"), "");
+    await click("#moreBtn"); await click("#moreBtn");
+    check("its button closes it too", !Q(".menu"), "");
+    await click("#moreBtn"); await click("#typeBtn");
+    check("only one menu is open at a time", QA(".menu").length === 1 && $("moreBtn").getAttribute("aria-expanded") === "false", QA(".menu").length);
+    $("title").dispatchEvent(new (W().Event)("pointerdown", { bubbles: true })); await sleep(20);
+    check("a click elsewhere closes it", !Q(".menu"), "");
+    $("tabReady").focus(); key("ArrowRight"); await sleep(30);
+    check("arrows switch tabs", $("tabChoice").getAttribute("aria-selected") === "true" && D().activeElement === $("tabChoice"), "");
+    check("an empty tab says so and has no green button", /No issues need your choice/.test($("list").textContent) && !primary(), $("list").textContent);
+  });
+
+  await section("11. Rows waiting for a library must not hold up the rest", async () => {
     const issues = Array.from({ length: 60 }, (_, i) => mkIssue(String(i), "ROGUE_FILL", "Node " + i));
-    scenario = { issues, candidates: (m) => Number(m.key.split(":")[0]) < 9
-      ? { candidates: [], recommendedId: null, debug: { libraryCollections: 2, libraryVariables: 0, libraryImporting: true } }
-      : rec(m.id) };
+    await load(undefined, { issues, candidates: (m) => Number(m.id) < 9 ? { candidates: [], recommendedId: null, debug: { libraryCollections: 2, libraryVariables: 0, libraryImporting: true } } : rec(m.id) });
     await scan(300);
-    // before the fix, the 9 stuck rows held every slot for ~30s and 0 other rows resolved
-    const ok = await waitFor(() => ev('Object.keys(autofixState.candidatesByKey).filter(k => Number(k.split(":")[0]) >= 9).length') === 51, 20000);
-    check("all non-stuck rows resolve while stuck rows are still retrying", ok, "resolved=" + ev('Object.keys(autofixState.candidatesByKey).length'));
+    const got = () => ev('Object.keys(matches.candidates).filter((k) => Number(parseKey(k).id) >= 9).length');
+    const ok = await waitFor(() => got() === 51, 20000);
+    check("every other row is matched while those retry", ok && !ev("matching.done"), "matched=" + got());
+    check("the line says how far matching is", shown($("matchLine")) && $("matchText").textContent === "Matching tokens… 51 of 60", $("matchText").textContent);
+    check("and the green button waits", $("primaryBtn").disabled && primary() === "Matching tokens…", primary());
+    const done = await waitFor(() => ev("matching.done"), 15000);
+    check("rows that never get an answer end up as a choice to make", done && count("ready") === 51 && count("choice") === 9, count("ready") + "/" + count("choice"));
   });
 
-  await section("12. Auto-fix button shows what it will actually change", async () => {
-    const noRec = (id) => ({ candidates: [{ id: "S:" + id, name: "body/md", displayName: "Text / body/md", score: 0, source: "style" }], recommendedId: null, debug: { libraryCollections: 0, libraryVariables: 0 } });
-    await load();
-    scenario = {
-      issues: [mkIssue("12:1","ROGUE_FILL","A"), mkIssue("12:2","ROGUE_FILL","B"), mkIssue("12:3","UNSTYLED_TEXT","C"), mkIssue("12:4","DETACHED_INSTANCE","D")],
-      candidates: (m) => m.kind === "text" ? noRec(m.id) : rec(m.id),
-    };
-    await scan(300);
-    const label = () => Q("#autofixAllBtn .btnLabel").textContent;
-    await waitFor(() => /^Auto-fix \d/.test(label()), 4000);
-    check("label counts only matched issues (2 fills + 1 detached), not all 4", label() === "Auto-fix 3 matched issues", label());
-    check("button explains the rule on hover", /recommended or selected match/.test($("autofixAllBtn").title), $("autofixAllBtn").title);
-    // pick the unmatched text row's candidate by hand: it now counts
-    await sleep(400); // let the delayed row refresh (refreshAutofixRows) settle before opening a menu
-    Q('.fixTrigger[data-issue-key="12:3:text"]').click();
-    const findOpt = () => Array.from(D().querySelectorAll(".fixMenu.isOpen .fixOption")).find(o => o.dataset.value === "S:12:3");
-    await waitFor(() => !!findOpt(), 2000);
-    if (findOpt()) findOpt().click();
-    await waitFor(() => label() === "Auto-fix 4 matched issues", 2000);
-    check("hand-picking a candidate adds it to the count", label() === "Auto-fix 4 matched issues", label());
+  await section("12. The two tabs and the green button", async () => {
+    const noRec = (id) => ({ candidates: [{ id: "S:" + id, name: "body/md", score: 0, source: "style" }], recommendedId: null });
+    await load(undefined, {
+      issues: [mkIssue("12:1","ROGUE_FILL","A"), mkIssue("12:2","ROGUE_FILL","B"), mkIssue("12:3","UNSTYLED_TEXT","C"), mkIssue("12:4","DETACHED_INSTANCE","D"), mkIssue("12:5","ROGUE_STROKE","E")],
+      candidates: (m) => m.kind === "text" ? noRec(m.id) : m.kind === "stroke" ? { candidates: [], recommendedId: null, debug: { libraryCollections: 0 } } : rec(m.id),
+    });
+    await scanAll();
+    check("the tabs add up to the total", count("ready") === 3 && count("choice") === 2 && $("title").textContent === "5 issues", count("ready") + "+" + count("choice"));
+    check("the green button fixes what's ready", primary() === "Fix 3 issues" && !$("primaryBtn").disabled, primary());
+    await click("#tabChoice");
+    check("choices have no green button", names().join() === "C,E" && !primary(), names().join() + primary());
+    check("each one asks for a choice, and Fix waits", tokens("12:3:text")[0].textContent === "Choose a style" && tokens("12:3:text")[0].dataset.match === "near" && fixOf("12:3:text").disabled, tokens("12:3:text")[0].textContent);
+    check("nothing close says so", tokens("12:5:stroke")[0].textContent === "No match" && tokens("12:5:stroke")[0].dataset.match === "none", tokens("12:5:stroke")[0].textContent);
+    await click(tokens("12:5:stroke")[0]);
+    check("and why", /No token is close to this\. Turn on a variable library/.test(Q(".menuText").textContent), Q(".menuText").textContent);
+    key("Escape");
+    await click(tokens("12:3:text")[0]); await menuPick("body/md");
+    check("a picked row stays where it is, ready to fix", names().join() === "C,E" && tokens("12:3:text")[0].dataset.match === "exact" && !fixOf("12:3:text").disabled && count("ready") === 4 && count("choice") === 1, names().join() + count("ready"));
+    await click("#tabReady");
+    check("and is in the other tab from then on", names().join() === "A,B,C,D" && primary() === "Fix 4 issues", names().join());
 
-    await load();
-    scenario = { issues: [mkIssue("12:5","UNSTYLED_TEXT","E")], candidates: (m) => noRec(m.id) };
-    await scan(300);
-    await waitFor(() => /No confident/.test(label()), 4000);
-    check("nothing matched: says so and disables the button", label() === "No confident matches to auto-fix" && $("autofixAllBtn").disabled === true, label() + " disabled=" + $("autofixAllBtn").disabled);
+    await load(undefined, { issues: [mkIssue("12:6","UNSTYLED_TEXT","E")], candidates: (m) => noRec(m.id) });
+    await scanAll();
+    check("with nothing ready, the results open on the choices", $("tabChoice").getAttribute("aria-selected") === "true" && rows().length === 1, "");
   });
 
-  await section("13. Simple Design System audit: main-component style, bound text, counts", async () => {
-    const fromMain = (id) => ({
+  await section("13. Simple Design System audit: main-component style, bound text, CSV", async () => {
+    const fromMain = () => ({
       candidates: [{ id: "textstyle:S:body-strong", name: "Body Strong", displayName: "Body Strong", source: "style", collectionName: "Text Styles", score: 0, matchLevel: "partial", note: "From main component", fromMainComponent: true }],
       recommendedId: null, suggestedId: "textstyle:S:body-strong",
     });
-    await load();
     const footer = Object.assign(mkIssue("I321:11146;2087:8486", "UNSTYLED_TEXT", "Text Strong"), { nodeType: "TEXT", value: "Inter Bold 16" });
     const price = Object.assign(mkIssue("I2142:1;2144:3675", "UNSTYLED_TEXT", "50"), { nodeType: "TEXT", value: "Inter Bold 48", boundTextProps: ["family", "size", "weight"] });
-    const fill = mkIssue("13:3", "ROGUE_FILL", "Card");
-    const stroke = mkIssue("13:3", "ROGUE_STROKE", "Card");
-    scenario = {
-      issues: [footer, price, fill, stroke],
-      summary: { total: 4, unstyledText: 2, rogueFills: 1, rogueStrokes: 1, detached: 0, ignored: 0, scannedElements: 10, elementsWithIssues: 3 },
-      candidates: (m) => m.kind === "text" ? (m.id === footer.id ? fromMain(m.id) : { candidates: [], recommendedId: null }) : rec(m.id),
-    };
-    await scan(300);
-    check("status line says issues on elements when one element has two issues", $("statusTitle").textContent === "4 issues" && $("statusSubText").textContent === "on 3 of 10 elements · 70% healthy", $("statusSubText").textContent);
-
-    const footerKey = `${footer.id}:text`;
-    await waitFor(() => (Q(`.fixDropdown[data-issue-key="${footerKey}"]`) || {}).dataset?.value === "textstyle:S:body-strong", 3000);
-    const dd = Q(`.fixDropdown[data-issue-key="${footerKey}"]`);
-    check("main component's style is pre-selected in the row", dd && dd.dataset.value === "textstyle:S:body-strong", dd && dd.dataset.value);
-    const fixBtn = Q(`.fixBtn[data-issue-key="${footerKey}"]`);
-    check("the row's Fix button is enabled for the suggestion", fixBtn && !fixBtn.disabled, fixBtn && fixBtn.disabled);
-    const plan = ev("buildAutofixAllPlan()");
-    check("Fix all does not auto-apply a main-component suggestion", !plan.items.some(i => i.id === footer.id), JSON.stringify(plan.items));
-
-    const bound = QA(".rowBound").map(e => e.textContent);
-    check("variable-bound text shows its bindings", bound.length === 1 && bound[0] === "Variable-bound: family, size, weight · no text style", JSON.stringify(bound));
-
-    let csv = "";
-    const origBlob = W().Blob;
-    W().Blob = function (parts) { csv = parts.join(""); return new origBlob(parts); };
-    ev("exportScanCsv()");
-    W().Blob = origBlob;
-    const lines = csv.split("\r\n");
-    check("CSV has the new columns", lines[0] === "id,type,nodeType,name,path,value,insideInstance,sourceLayerId,boundTextProps,suggestedFix,matchScore,detachedComponentName,detachedSourceKey,sourceAvailable,parentIssueId,ignored", lines[0]);
-    check("CSV row for an instance layer names its source layer and suggested fix",
-      lines[1] === "I321:11146;2087:8486,UNSTYLED_TEXT,TEXT,Text Strong,Frame / Text Strong,Inter Bold 16,true,2087:8486,,Body Strong,From main component,,,,,false", lines[1]);
-    const triggerText = (Q(`.fixDropdown[data-issue-key="${footerKey}"] .fixValue`) || {}).textContent;
-    check("the closed dropdown says the style comes from the main component", triggerText === "Body Strong · from main component", triggerText);
-
-    // Only suggestions left: the Fix-all button points at them instead of saying nothing matched.
-    await load();
-    scenario = {
-      issues: [footer, Object.assign({}, footer, { id: "I321:11147;2087:8486" })],
-      candidates: (m) => fromMain(m.id),
-    };
-    await scan(300);
-    const allLabel = () => Q("#autofixAllBtn .btnLabel").textContent;
-    await waitFor(() => /review/.test(allLabel()), 4000);
-    check("Fix all names the suggestions to review", allLabel() === "2 suggested fixes to review row by row" && $("autofixAllBtn").disabled === true, allLabel() + " disabled=" + $("autofixAllBtn").disabled);
+    const mixed = Object.assign(mkIssue("13:9", "UNSTYLED_TEXT", "Mixed"), { value: "Mixed", mixedText: true });
+    await load(undefined, {
+      issues: [footer, price, mkIssue("13:3", "ROGUE_FILL", "Card"), mkIssue("13:3", "ROGUE_STROKE", "Card"), mixed],
+      summary: { total: 5, ignored: 0, scannedElements: 10, elementsWithIssues: 4 },
+      candidates: (m) => m.kind !== "text" || m.id === "13:9" ? rec(m.id) : m.id === footer.id ? fromMain() : { candidates: [], recommendedId: null },
+    });
+    await scanAll();
+    check("the header counts issues and elements apart", $("title").textContent === "5 issues" && $("detail").textContent === "4 of 10 elements", $("detail").textContent);
+    await click("#tabChoice");
+    const k = `${footer.id}:text`;
+    check("the main component's style is offered by name", tokens(k)[0].textContent === "Body Strong" && /from the main component/.test(tokens(k)[0].title), tokens(k)[0].textContent);
+    check("one click fixes it", !fixOf(k).disabled, "");
+    check("but Fix all leaves it alone", !ev("fixAllPlan()").items.some((i) => i.id === footer.id) && count("choice") === 3, JSON.stringify(ev("fixAllPlan()").items));
+    check("text that already uses variables says so", rowOf(`${price.id}:text`).querySelector(".rowNote").textContent === "Variable-bound: family, size, weight · no text style", rowOf(`${price.id}:text`).textContent);
+    check("mixed text warns and waits for a choice", /Mixed styles/.test(rowOf("13:9:text").textContent) && fixOf("13:9:text").disabled, rowOf("13:9:text").textContent);
+    const lines = await csvOf();
+    check("CSV columns", lines[0] === "id,type,nodeType,name,path,value,insideInstance,sourceLayerId,boundTextProps,suggestedFix,matchScore,detachedComponentName,detachedSourceKey,sourceAvailable,parentIssueId,ignored", lines[0]);
+    check("CSV names the source layer and the suggested fix", lines[1] === "I321:11146;2087:8486,UNSTYLED_TEXT,TEXT,Text Strong,Frame / Text Strong,Inter Bold 16,true,2087:8486,,Body Strong,From main component,,,,,false", lines[1]);
   });
 
-  await section("14. Material 3 kit audit: detached groups, nested frames, notes, doc-layer option", async () => {
-    await load();
-    const card = (n) => Object.assign(mkIssue("14:" + n, "DETACHED_INSTANCE", "Card 0" + n), {
-      detachedComponentName: "Card", detachedSourceKey: "lib:cardKey", detachedSourceMissing: true,
+  await section("14. Material 3 kit audit: detached frames, notes, documentation layers", async () => {
+    const card = (n, missing) => Object.assign(mkIssue("14:" + n, "DETACHED_INSTANCE", "Card 0" + n), {
+      detachedComponentName: "Card", detachedSourceKey: "lib:cardKey", detachedSourceMissing: missing,
       nestedDetached: n === 1 ? [{ id: "14:1a", name: "Title header" }, { id: "14:1b", name: "Item 01" }] : undefined,
     });
     const header = Object.assign(mkIssue("14:9", "DETACHED_INSTANCE", "Header"), { detachedComponentName: "Section header", detachedSourceKey: "local:5:5", detachedSourceMissing: false });
-    const text = mkIssue("14:t", "UNSTYLED_TEXT", "9:30");
-    scenario = {
-      issues: [card(1), text, card(2), card(3), header],
-      summary: { total: 5, detached: 4, unstyledText: 1, rogueFills: 0, rogueStrokes: 0, ignored: 0, scannedElements: 50, elementsWithIssues: 5,
-        gradients: 15, docLayers: 1, nestedDetached: 2, detachedSources: 2 },
-      candidates: () => ({ candidates: [], recommendedId: null }),
-    };
-    await scan(300);
-    const groups = QA(".row.groupRow");
-    check("frames from one source collapse into a single group row", groups.length === 1 && groups[0].dataset.groupKey === "lib:cardKey", groups.length);
-    check("the group is named from its frames, not 'Library component'", groups[0] && groups[0].querySelector(".name").textContent === "Card", groups[0] && groups[0].querySelector(".name").textContent);
-    check("the group explains the unreachable library and the nested frames",
-      groups[0] && /3 frames detached from a library that isn't available in this file · 2 more nested inside them/.test(groups[0].textContent), groups[0] && groups[0].textContent);
-    check("the group sits where its first frame was found (scan order kept)", QA("#list > .row")[0] === groups[0] && QA("#list > .row")[1].dataset.issueId === "14:t", QA("#list > .row").map(r => r.dataset.issueId || r.dataset.groupKey).join(","));
-    check("a source with one frame stays a plain row", !!Q('.row[data-issue-id="14:9"]:not(.groupMember)'), "");
-    check("the info button explains what's counted and what isn't",
-      $("scanNotes").textContent === "4 detached frames from 2 source components, with 2 more detached frames inside them.\nNot counted: 15 gradients (variables can't store gradients), 1 documentation layer.\nHealthy = (audited elements − elements with issues) ÷ audited elements.", $("scanNotes").textContent);
-    check("the explanation is a tooltip: hidden until hover or focus", W().getComputedStyle($("scanNotes")).opacity === "0", W().getComputedStyle($("scanNotes")).opacity);
-    $("scanInfoBtn").focus();
-    check("keyboard focus reveals it", W().getComputedStyle($("scanNotes")).opacity === "1", W().getComputedStyle($("scanNotes")).opacity);
-    $("scanInfoBtn").blur();
+    const sc = (missing) => ({
+      issues: [card(1, missing), mkIssue("14:t", "UNSTYLED_TEXT", "9:30"), card(2, missing), card(3, missing), header, mkIssue("14:9", "ROGUE_FILL", "Header")],
+      summary: { total: 6, ignored: 0, scannedElements: 50, elementsWithIssues: 5, gradients: 15, docLayers: 1, nestedDetached: 2, detachedSources: 2 },
+      candidates: (m) => m.kind === "fill" ? rec(m.id) : { candidates: [], recommendedId: null },
+    });
+    await load(undefined, sc(true)); await scanAll();
+    check("the ring explains what's counted and what isn't", $("scanNotes").textContent === "4 detached frames from 2 source components, with 2 more detached frames inside them.\nNot counted: 15 gradients (variables can't store gradients), 1 documentation layer.\nHealthy = (audited elements − elements with issues) ÷ audited elements.", $("scanNotes").textContent);
+    check("the explanation is hidden until hover or focus", W().getComputedStyle($("scanNotes")).opacity === "0", "");
+    Q("#ring").focus(); D().dispatchEvent(new (W().KeyboardEvent)("keydown", { key: "Shift" }));
+    check("the ring can be focused, and points at it", D().activeElement === $("ring") && $("ring").getAttribute("aria-describedby") === "scanNotes", "");
+    check("a single frame of a source is a plain row, ready to relink", names().join() === "Header" && fixOf("14:9:detached").textContent === "Relink", names().join());
+    check("Fix all relinks it, and skips the unreachable ones and its fill", JSON.stringify(ev("fixAllPlan()").items.map((i) => i.id + i.issueType)) === '["14:9DETACHED_INSTANCE"]', JSON.stringify(ev("fixAllPlan()").items));
+    await click("#tabChoice");
+    check("frames from one source are one row, where the first one was found", names().join() === "Card,9:30,Header" && group("Card").querySelector(".rowAside").textContent === "3 frames", names().join());
+    check("a fill on a detached frame waits for the relink", /Relink this frame first/.test(rowOf("14:9:fill").textContent), rowOf("14:9:fill").textContent);
+    await click(group("Card"));
+    check("it opens its own page with the frames", screen() === "page" && names().join() === "Card 01,Card 02,Card 03" && $("crumbName").textContent === "Card", names().join());
+    check("the page says how many, and what's inside them", Q(".pageSub").textContent === "3 detached frames · 2 more inside them", Q(".pageSub").textContent);
+    check("an unreachable library is explained once, without a green button", /can’t be relinked here/.test(Q(".pageNote").textContent) && !primary() && QA("#list .fix").every((b) => b.disabled) && !Q("#list .rowNote"), primary());
+    check("nested frames are listed inside theirs", Q(".nested summary").textContent === "Contains 2 more detached frames" && QA(".nested li").map((l) => l.textContent).join() === "Title header,Item 01", "");
+    await click("#backBtn");
+    const lines = await csvOf();
+    check("CSV lists nested frames with their parentIssueId", lines.some((l) => l.startsWith("14:1a,DETACHED_INSTANCE,") && l.endsWith(",14:1,false")), lines.slice(0, 4).join(" | "));
 
-    groups[0].click();
-    await waitFor(() => QA(".row.groupMember").length === 3, 2000);
-    check("expanding a group shows its frames", QA(".row.groupMember").length === 3, QA(".row.groupMember").length);
-    const first = Q('.row.groupMember[data-issue-id="14:1"]');
-    const relink = first && first.querySelector(".fixBtn");
-    check("unreachable frames can't be relinked, and say why", relink && relink.disabled && /isn't available in this file/.test(relink.title), relink && relink.title);
-    check("frames inside a group don't repeat the group's note", !/Source library/.test(first.textContent), first && first.textContent);
-    check("detached frames never get a variable dropdown", !first.querySelector(".fixDropdown") && !/No matching/.test(first.textContent), first && first.textContent);
-    check("nested detached frames are listed inside their outer frame", first && first.querySelector(".rowNested summary").textContent === "Contains 2 more detached frames", first && first.textContent);
-    const plan = ev("buildAutofixAllPlan()");
-    check("Fix all skips frames whose source is unreachable", plan.items.length === 1 && plan.items[0].id === "14:9" && plan.skipped.noCandidate >= 3, JSON.stringify(plan));
-
-    let csv = "";
-    const origBlob = W().Blob;
-    W().Blob = function (parts) { csv = parts.join(""); return new origBlob(parts); };
-    ev("exportScanCsv()");
-    W().Blob = origBlob;
-    const lines = csv.split("\r\n");
-    check("CSV lists nested frames with their parentIssueId", lines.some(l => l.startsWith("14:1a,DETACHED_INSTANCE,") && l.endsWith(",14:1,false")), lines.slice(0, 4).join(" | "));
-
-    check("documentation-layer option exists, on by default, and is sent with the scan",
-      $("ignoreDocLayers").checked === true && sent("run-audit").pop().options.ignoreDocLayers === true, JSON.stringify(sent("run-audit").pop().options));
+    await load(undefined, sc(false)); await scanAll();
+    await click(group("Card"));
+    check("a reachable source relinks all its frames together", primary() === "Relink 3 frames", primary());
+    await click("#primaryBtn", 0);
+    check("through one message", JSON.stringify(sent("source:apply")[0].items.map((i) => [i.id, i.issueType, i.kind])) === '[["14:1","DETACHED_INSTANCE","detached"],["14:2","DETACHED_INSTANCE","detached"],["14:3","DETACHED_INSTANCE","detached"]]', JSON.stringify(sent("source:apply")));
   });
 
-  await section("15. Large scans: the list renders in pages, everything else covers all issues", async () => {
-    const issues = [];
-    for (let i = 0; i < 450; i++) issues.push(mkIssue("big:" + i, i % 2 ? "ROGUE_FILL" : "UNSTYLED_TEXT", "Layer " + i));
+  await section("15. Large scans: rows come in pages, everything else covers all issues", async () => {
+    const issues = Array.from({ length: 450 }, (_, i) => mkIssue("big:" + i, i % 2 ? "ROGUE_FILL" : "UNSTYLED_TEXT", "Layer " + i));
     await load(undefined, { issues, candidates: (m) => rec(m.id) });
     await scan(400);
-    await waitFor(() => QA("#list > .row").length > 0, 3000);
-    check("only the first 200 rows are rendered", QA("#list > .row").length === 200, QA("#list > .row").length);
-    check("a Show more button says what's left", $("showMoreBtn") && $("showMoreBtn").textContent === "Show 200 more · 250 not shown", $("showMoreBtn") && $("showMoreBtn").textContent);
-    check("the total still counts every issue", $("statusTitle").textContent === "450 issues", $("statusTitle").textContent);
-    $("showMoreBtn").click(); await sleep(200);
-    check("Show more renders the next page", QA("#list > .row").length === 400 && $("showMoreBtn").textContent === "Show 50 more · 50 not shown", QA("#list > .row").length);
-    $("showMoreBtn").click(); await sleep(200);
-    check("the last page removes the button", QA("#list > .row").length === 450 && !$("showMoreBtn"), QA("#list > .row").length);
-    const t = performance.now(); ev("refreshAutofixRows()"); const ms = performance.now() - t;
-    check("refreshing 450 rows stays fast (no per-row document search)", ms < 300, Math.round(ms) + "ms");
-    await scan(400);
-    check("a new scan starts from the first page again", QA("#list > .row").length === 200, QA("#list > .row").length);
+    check("only the first 200 rows are rendered", rows().length === 200, rows().length);
+    check("a button says what's left", $("showMoreBtn").textContent === "Show 200 more · 250 not shown", $("showMoreBtn").textContent);
+    check("the title counts every issue", $("title").textContent === "450 issues", $("title").textContent);
+    await waitFor(() => ev("matching.done"), 30000); await sleep(100);
+    check("every issue is matched, not only the rows shown", count("ready") === 450 && primary() === "Fix 450 issues", count("ready"));
+    await click("#showMoreBtn", 100);
+    check("Show more adds a page", rows().length === 400 && $("showMoreBtn").textContent === "Show 50 more · 50 not shown", rows().length);
+    await click("#showMoreBtn", 100);
+    check("the last page removes the button", rows().length === 450 && !$("showMoreBtn"), rows().length);
+    const t = performance.now(); ev("render()"); const ms = performance.now() - t;
+    check("drawing 450 rows again stays fast", ms < 300, Math.round(ms) + "ms");
+    await click("#scanAgainBtn", 300);
+    check("a new scan starts from the first page", rows().length === 200, rows().length);
+
+    const huge = Array.from({ length: 1100 }, (_, i) => mkIssue("h:" + i, "DETACHED_INSTANCE", "Layer " + i));
+    await load(undefined, { issues: huge }); await scanAll();
+    await click("#primaryBtn");
+    check("more than 1,000 layers ask first", shown($("confirm")) && sent("autofix").length === 0 && /1,100 layers will change/.test($("confirm").textContent), $("confirm").textContent);
+    await click(".go", 0);
+    check("and then run", sent("autofix")[0].items.length === 1100, "");
   });
 
-  await section("16. Compact layout: views, and the panel never moves on its own", async () => {
+  await section("16. The window: header and green button stay, only the middle scrolls", async () => {
     const many = Array.from({ length: 40 }, (_, i) => mkIssue("16:" + i, i % 2 ? "ROGUE_FILL" : "UNSTYLED_TEXT", "Layer " + i));
-    const summary = { total: 40, unstyledText: 20, rogueFills: 20, rogueStrokes: 0, detached: 0, ignored: 0, scannedElements: 100, elementsWithIssues: 40 };
-    F.style.width = "440px"; F.style.height = "540px";
-    await load(undefined, { issues: many, summary, candidates: (m) => rec(m.id) });
-    check("before a scan the checks show, not the results", shown($("checksPanel")) && shown($("checksHint")) && !shown($("results")) && !shown($("checksBtn")), "");
-    check("all the checks fit the default window without scrolling", Q(".content").scrollHeight <= Q(".content").clientHeight, Q(".content").scrollHeight + "/" + Q(".content").clientHeight);
+    await load(undefined, { issues: many, summary: { total: 40, ignored: 0, scannedElements: 100, elementsWithIssues: 40 }, candidates: (m) => rec(m.id) });
+    const main = Q("#main");
+    check("it opens on the checks", screen() === "start" && shown($("startPanel")) && primary() === "Scan selection" && !shown($("list")), screen());
+    check("they fit the default window", main.scrollHeight <= main.clientHeight, main.scrollHeight + "/" + main.clientHeight);
+    await size(440, 400);
+    check("and a 400px one", main.scrollHeight <= main.clientHeight, main.scrollHeight + "/" + main.clientHeight);
+    await size(440, 640);
     await scan(60);
-    check("after a scan the results replace the checks", !shown($("checksPanel")) && shown($("results")) && shown($("checksBtn")), "");
-    check("types without issues have no chip", shown($("filterText")) && shown($("filterFills")) && !shown($("filterStrokes")) && !shown($("filterDetached")), "");
-    const content = Q(".content"), list = $("list"), fixAll = $("autofixAllBtn");
-    check("at 440x540 the panel itself doesn't scroll, the list does", content.scrollHeight <= content.clientHeight && list.scrollHeight > list.clientHeight, content.scrollHeight + "/" + content.clientHeight + ", list " + list.scrollHeight + "/" + list.clientHeight);
-    const inView = () => { const r = fixAll.getBoundingClientRect(); return r.top >= 0 && r.bottom <= W().innerHeight; };
-    check("Fix all is in view without scrolling", inView(), JSON.stringify(fixAll.getBoundingClientRect()));
-    list.scrollTop = 300;
-    await sleep(900);
-    check("the list stays where the user scrolled it while matches come in", list.scrollTop === 300, list.scrollTop);
-    check("the window is never resized by the UI", sent("resize").length === 0, JSON.stringify(sent("resize")));
-
-    list.scrollTop = 0;
-    const trig = Q(".fixTrigger:not(:disabled)");
-    trig.click(); await sleep(60);
-    check("a short match menu opens below its row, not over the layer's name", Q(".fixMenu.isOpen") && Q(".fixMenu.isOpen").getBoundingClientRect().top > trig.getBoundingClientRect().bottom, "");
-    trig.click(); await sleep(30);
-
-    $("checksBtn").click();
-    check("the checks button swaps the results for the checks", shown($("checksPanel")) && !shown($("results")) && $("checksBtn").getAttribute("aria-expanded") === "true", "");
-    $("checksBtn").click();
-    check("and back", !shown($("checksPanel")) && shown($("results")) && $("checksBtn").getAttribute("aria-expanded") === "false", "");
-
-    F.style.width = "360px"; F.style.height = "360px"; await sleep(50);
-    content.scrollTop = 60; await sleep(50);
-    check("at the smallest window the panel scrolls, sideways never, and Fix all stays in view", content.scrollHeight > content.clientHeight && content.scrollWidth <= content.clientWidth && inView(), JSON.stringify([content.scrollHeight, content.clientHeight, content.scrollWidth, content.clientWidth]));
-    await sleep(600);
-    check("and keeps its scroll position", content.scrollTop === 60, content.scrollTop);
-    F.style.width = "440px"; F.style.height = "540px";
-
-    $("resetBtn").click(); await sleep(50);
-    check("Reset goes back to the checks", shown($("checksPanel")) && !shown($("results")), "");
+    const fits = () => { const h = $("header").getBoundingClientRect(), b = $("bottom").getBoundingClientRect(); return h.top >= 0 && b.bottom <= W().innerHeight + 0.5 && D().documentElement.scrollHeight <= W().innerHeight; };
+    main.scrollTop = 300;
+    await matched(); await sleep(150);
+    check("the list stays where it was scrolled while matches come in", Math.abs(main.scrollTop - 300) <= 1, main.scrollTop);
+    check("header and button are in view, the list scrolls between them", fits() && main.scrollHeight > main.clientHeight, "");
+    await click("#tabChoice"); await click("#tabReady");
+    check("each tab remembers its place", Math.abs(main.scrollTop - 300) <= 1, main.scrollTop);
+    for (const [w, h] of [[440, 400], [360, 360]]) {
+      await size(w, h);
+      check(`at ${w}x${h} too, and nothing overflows sideways`, fits() && !sideways() && main.clientHeight >= 100, main.clientHeight);
+    }
+    await click("#moreBtn");
+    const m = Q(".menu").getBoundingClientRect();
+    check("a menu stays inside the smallest window", m.top >= 0 && m.left >= 0 && m.right <= W().innerWidth && m.bottom <= W().innerHeight, JSON.stringify(m));
+    key("Escape");
+    check("the UI never resizes the window", sent("resize").length === 0, JSON.stringify(sent("resize")));
+    await size(440, 640);
+    main.scrollTop = 0; await sleep(30);
+    const token = Q("#list .token"); await click(token);
+    check("a token menu opens below its value", Q(".menu").getBoundingClientRect().top >= token.getBoundingClientRect().bottom, "");
+    key("Escape");
+    scenario.auditCancelCheck = true; // no results on their own
+    await click("#scanAgainBtn", 0);
     send({ type: "no-selection" }); await sleep(50);
-    check("scanning with nothing selected says so next to the checks", shown($("noSelectionState")) && shown($("checksPanel")) && !shown($("checksHint")) && !shown($("results")), "");
+    check("scanning with nothing selected says so above the checks", screen() === "start" && shown($("notice")) && /Nothing is selected/.test($("notice").textContent) && !shown($("crumbs")), $("notice").textContent);
+    await load(undefined, { auditCancelCheck: true }); await click("#primaryBtn", 0); send({ type: "audit-error", message: "Boom" }); await sleep(30);
+    check("a scan that stops says why", /The scan stopped: Boom/.test($("notice").textContent) && !$("primaryBtn").disabled, $("notice").textContent);
   });
 
   await section("17. Spacing, radius and effect rows", async () => {
-    const GAP = ln("itemSpacing", "Gap", "12"), PADV = ln("paddingTop+paddingBottom", "Padding ↕", "14"), PADH = ln("paddingLeft+paddingRight", "Padding ↔", "24");
+    const GAP = ln("itemSpacing", "Gap", "12"), PADV = ln("paddingTop+paddingBottom", "Padding vertical", "14"), PADH = ln("paddingLeft+paddingRight", "Padding horizontal", "24");
     const card = (lines, extra) => mkToken("17:1", "HARDCODED_SPACING", "Card / Default", lines, extra);
+    const K = "17:1:spacing";
     const replies = {
-      "17:1:spacing": [
+      [K]: [
         { key: GAP.key, text: "12", candidates: [tok("space/300", "12"), tok("gap/md", "12")] },
         { key: PADV.key, text: "14", candidates: [tok("space/300", "12", "−2"), tok("space/400", "16", "+2")] },
         { key: PADH.key, text: "24", candidates: [tok("space/600", "24"), { ...tok("space/600", "24"), id: "L:space/600", library: true }] },
@@ -500,92 +569,212 @@ T.all = async function () {
       mkToken("17:3", "UNSTYLED_EFFECT", "Modal", [ln("effects", "Drop shadow", "0 4 8")]),
       mkToken("17:4", "HARDCODED_SPACING", "Off scale", [ln("itemSpacing", "Gap", "13")]),
     ];
-    const sc = (extra) => Object.assign({ issues: issues(), summary: { total: 4, spacing: 2, radius: 1, effects: 1, scannedElements: 10, elementsWithIssues: 4, ignored: 0 }, candidates: (m) => ({ lines: replies[m.key] }) }, extra);
-    const row = (id) => Q(`.row[data-issue-id="${id}"]`);
-    const boxes = (id) => Array.from(row(id).querySelectorAll(".tokenBox"));
-    const fix = (id) => row(id).querySelector(".fixBtn");
-    const ready = () => waitFor(() => QA('.tokenBox[data-match="loading"]').length === 0 && QA(".tokenBox").length === 6);
+    const sc = (extra) => Object.assign({ issues: issues(), summary: { total: 4, scannedElements: 10, elementsWithIssues: 4, ignored: 0 }, candidates: (m) => ({ lines: replies[m.key] }) }, extra);
+    const values = (k) => Array.from(rowOf(k).querySelectorAll(".valueText")).map((v) => v.textContent);
 
-    // Height before and after the match arrives.
+    // The same row before and after its match arrives, in every state.
     await load(undefined, sc({ candidates: () => ({ lines: [] }) }));
-    ev("rebuildAutofixQueue = () => {}");
+    ev("runQueue = () => {}");
     await scan(200);
-    const loadingH = row("17:1").getBoundingClientRect().height;
-    check("a row says it's matching and Fix waits", boxes("17:1")[0].textContent === "Matching…" && fix("17:1").disabled, boxes("17:1")[0].textContent);
-
-    const ring = (box) => W().getComputedStyle(box, "::before");
-    check("each value shows a spinner while it's matching", boxes("17:1").every(b => ring(b).width === "12px" && ring(b).borderTopStyle === "solid"), ring(boxes("17:1")[0]).width);
-
+    const before = QA("#list .row").map((r) => r.getBoundingClientRect().height);
+    check("a row waits for its match", tokens(K)[0].textContent === "Matching…" && tokens(K)[0].disabled && fixOf(K).disabled, tokens(K)[0].textContent);
     await load(undefined, sc());
-    await scan(200); await ready();
-    check("the spinner goes once matched", QA(".tokenBox").every(b => ring(b).content === "none"), "");
-    check("the row keeps its height when the match arrives", row("17:1").getBoundingClientRect().height === loadingH, row("17:1").getBoundingClientRect().height + " vs " + loadingH);
-    check("the three chips count their issues", $("statSpacing").textContent === "2" && $("statRadius").textContent === "1" && $("statEffects").textContent === "1" && shown($("filterEffects")), "");
-    check("one line per value, with its label and number", row("17:1").querySelectorAll(".tokenLine").length === 3 && row("17:1").querySelectorAll(".tokenLabel")[1].textContent === "Padding ↕" && row("17:1").querySelectorAll(".tokenValue")[1].textContent === "14", "");
-    check("exact is lime, nearest is amber, nothing close is neutral", boxes("17:1").map(b => b.dataset.match).join() === "exact,near,exact" && boxes("17:3")[0].dataset.match === "none", boxes("17:1").map(b => b.dataset.match).join());
-    check("arrows line up", new Set(Array.from(row("17:1").querySelectorAll(".tokenArrow")).map(a => Math.round(a.getBoundingClientRect().left))).size === 1, "");
-    check("Fix counts only what it will bind", fix("17:1").textContent === "Fix 2" && fix("17:2").textContent === "Fix" && !fix("17:2").disabled, fix("17:1").textContent);
-    check("a row with only a nearest match waits for a choice", fix("17:4").disabled && fix("17:3").disabled, "");
-    check("screen readers get the direction in words", /^Padding vertical 14: space\/300, nearest token/.test(boxes("17:1")[1].getAttribute("aria-label")), boxes("17:1")[1].getAttribute("aria-label"));
-    check("Fix all counts the two rows with exact tokens", /\b2\b/.test($("autofixAllBtn").textContent), $("autofixAllBtn").textContent);
+    ev("finishMatching = () => {}");
+    await scan(200); await waitFor(() => QA('.token[data-match="loading"]').length === 0);
+    const after = QA("#list .row").map((r) => r.getBoundingClientRect().height);
+    check("rows keep their height when the match arrives", before.length === 4 && before.join() === after.join(), before.join() + " vs " + after.join());
+    check("a match can be fixed before the rest is done", !fixOf(K).disabled && shown($("matchLine")), "");
 
-    boxes("17:1")[1].click(); await sleep(40);
-    const menu = Q(".tokenMenu");
-    check("the menu explains the value and offers the nearest tokens", menu && Q(".tokenMenuHead").textContent === "No token is exactly 14. Nearest:" && Array.from(menu.querySelectorAll(".fixOption")).map(o => o.textContent).join("|") === "space/30012 · −2|space/40016 · +2|Keep 14 and ignore this property", menu && menu.textContent);
-    check("it takes focus and stays inside the window", menu.contains(D().activeElement) && menu.getBoundingClientRect().right <= W().innerWidth && menu.getBoundingClientRect().left >= 0, "");
-    D().activeElement.dispatchEvent(new (W().KeyboardEvent)("keydown", { key: "Escape", bubbles: true })); await sleep(20);
-    check("Escape closes it and returns focus", !Q(".tokenMenu") && D().activeElement === boxes("17:1")[1], "");
-    boxes("17:1")[1].click(); await sleep(20);
-    QA(".tokenMenu .fixOption")[1].click(); await sleep(20);
-    check("a picked token turns lime and counts", boxes("17:1")[1].dataset.match === "exact" && boxes("17:1")[1].textContent === "space/400" && fix("17:1").textContent === "Fix 3" && !Q(".tokenMenu"), fix("17:1").textContent);
+    await load(undefined, sc()); await scanAll();
+    check("a row with something ready is in Ready to fix", names().join() === "Card / Default,Input" && count("ready") === 2 && count("choice") === 2, names().join());
+    check("one line per value, with its label", values(K).join() === "Gap 12,Padding vertical 14,Padding horizontal 24", values(K).join());
+    check("radius needs no label", values("17:2:radius").join() === "8", values("17:2:radius").join());
+    check("exact is ready, nearest is a choice", tokens(K).map((b) => b.dataset.match).join() === "exact,near,exact" && tokens(K)[1].textContent === "Choose a token", tokens(K).map((b) => b.textContent).join());
+    check("Fix says how many values it will bind", fixOf(K).textContent === "Fix 2" && fixOf("17:2:radius").textContent === "Fix", fixOf(K).textContent);
+    check("screen readers get the direction in words", tokens(K)[1].getAttribute("aria-label") === "Padding vertical 14: Choose a token, nearest is space/300", tokens(K)[1].getAttribute("aria-label"));
 
-    boxes("17:1")[2].click(); await sleep(20);
-    check("a library token is labeled when a local one has the same name", QA(".tokenMenu .fixOption").slice(0, 2).map(o => o.textContent).join("|") === "space/60024|space/600Library · 24", Q(".tokenMenu").textContent);
-    D().activeElement.dispatchEvent(new (W().KeyboardEvent)("keydown", { key: "Escape", bubbles: true })); await sleep(20);
+    await click(tokens(K)[1]);
+    check("the menu offers the nearest tokens and keeping the value", itemText().join("|") === "space/30012 · −2|space/40016 · +2|Keep 14", itemText().join("|"));
+    check("none is marked as chosen yet", !Q('.menu [aria-selected="true"], .menu svg.menuCheck') && D().activeElement === items()[0], "");
+    key("Escape"); await sleep(20);
+    check("Escape gives the focus back to the value", !Q(".menu") && D().activeElement === tokens(K)[1], "");
+    await click(tokens(K)[1]); await menuPick("space/400");
+    await click(tokens(K)[1]);
+    check("and is the one with the check", QA(".menu svg.menuCheck").length === 1 && Q('.menu [aria-selected="true"]').textContent.startsWith("space/400") && !!Q('.menu [aria-selected="true"] svg.menuCheck'), itemText().join("|"));
+    key("Escape"); await sleep(20);
+    check("a picked token counts", tokens(K)[1].dataset.match === "exact" && tokens(K)[1].textContent === "space/400" && fixOf(K).textContent === "Fix 3", fixOf(K).textContent);
+    await click(tokens(K)[2]);
+    check("a library token is labeled when a local one has the same name", itemText().slice(0, 2).join("|") === "space/60024|space/600Library · 24", itemText().join("|"));
+    key("Escape");
 
-    // Fix with one line left behind.
     scenario.tokenState = () => ({ issue: card([PADV]) });
-    fix("17:1").click();
-    check("Fix says it's working", fix("17:1").textContent === "Fixing…", "");
-    await waitFor(() => boxes("17:1").length === 1);
-    const ap = sent("autofix:apply")[0];
-    check("Fix sends every chosen token with the value it was matched for", JSON.stringify(ap.bindings) === JSON.stringify([{ line: GAP.key, text: "12", candidateId: "V:space/300" }, { line: PADV.key, text: "14", candidateId: "V:space/400" }, { line: PADH.key, text: "24", candidateId: "V:space/600" }]), JSON.stringify(ap));
-    check("what couldn't be fixed stays in the row", boxes("17:1").length === 1 && $("statSpacing").textContent === "2", "");
+    await click(fixOf(K), 0);
+    check("Fix sends every token with the value it was matched for", JSON.stringify(sent("autofix:apply")[0].bindings) === JSON.stringify([{ line: GAP.key, text: "12", candidateId: "V:space/300" }, { line: PADV.key, text: "14", candidateId: "V:space/400" }, { line: PADH.key, text: "24", candidateId: "V:space/600" }]), JSON.stringify(sent("autofix:apply")[0]));
+    await waitFor(() => rowOf(K) && tokens(K).length === 1);
+    check("what couldn't be fixed stays", values(K).join() === "Padding vertical 14" && !!rowOf(K), "");
 
-    // Keep one value, then restore it.
     scenario.tokenState = (m) => m.type === "issue:keep" ? { ignoredIssue: card([PADV], { kept: true }) } : { issue: card([PADV]) };
-    boxes("17:1")[0].click(); await sleep(20);
-    Q(".tokenKeep").click();
-    await waitFor(() => !row("17:1"));
-    check("Keep sends the line and moves it to the ignored list", sent("issue:keep")[0].line === PADV.key && $("statSpacing").textContent === "1" && $("ignoredLink").textContent === "1 ignored", $("ignoredLink").textContent);
-    $("ignoredLink").click(); await sleep(20);
-    check("the ignored list says which value is kept", /Keeps Padding ↕ 14/.test($("ignoredList").textContent), $("ignoredList").textContent);
-    Q("#ignoredList .ignoredRestore").click();
-    await waitFor(() => row("17:1"));
-    check("Restore brings it back", !!row("17:1") && $("statSpacing").textContent === "2" && $("ignoredLink").style.display === "none", "");
+    await click(tokens(K)[0]); await menuPick("Keep 14"); await waitFor(() => !rowOf(K));
+    check("Keep sends that value and takes the row away", sent("issue:keep")[0].line === PADV.key && $("title").textContent === "3 issues", $("title").textContent);
+    await more("Ignored issues");
+    check("the ignored page says which value was kept", rows()[0].querySelector(".value").textContent === "Padding vertical 14→Kept as is", rows()[0].textContent);
+    await click(".restore"); await waitFor(() => screen() === "list" && rowOf(K));
+    check("Restore brings it back", !!rowOf(K) && $("title").textContent === "4 issues", $("title").textContent);
 
-    // A failed fix gives the button back.
-    scenario.tokenState = () => ({ ok: false, error: "x", issue: mkToken("17:2", "HARDCODED_RADIUS", "Input", [ln("r", "Radius", "8")]) });
-    fix("17:2").click(); await sleep(80);
-    check("a failed fix leaves the row ready to try again", fix("17:2").textContent === "Fix" && !fix("17:2").disabled, fix("17:2").textContent);
+    scenario.tokenState = () => ({ ok: false, error: "x", issue: issues()[1] });
+    await click(fixOf("17:2:radius"), 120);
+    check("a failed fix leaves the row ready to try again", fixOf("17:2:radius").textContent === "Fix" && !fixOf("17:2:radius").disabled, fixOf("17:2:radius").textContent);
 
-    // Fix all only sends exact or picked tokens.
-    await load(undefined, sc());
-    await scan(200); await ready();
-    $("autofixAllBtn").click();
-    await waitFor(() => sent("autofix").length === 1);
-    const all = sent("autofix")[0];
-    check("Fix all sends exact matches only", all && JSON.stringify(all.items.map(i => [i.id, i.kind, i.bindings.length])) === JSON.stringify([["17:1", "spacing", 2], ["17:2", "radius", 1]]), JSON.stringify(all));
+    await load(undefined, sc()); await scanAll();
+    await click("#primaryBtn");
+    check("Fix all sends exact matches only", JSON.stringify(sent("autofix")[0].items.map((i) => [i.id, i.kind, i.bindings.length])) === JSON.stringify([["17:1", "spacing", 2], ["17:2", "radius", 1]]), JSON.stringify(sent("autofix")));
 
-    // Names from the file are text, never markup.
     replies["17:2:radius"][0].candidates[0].name = "<img src=x onerror=alert(1)>";
-    await load(undefined, sc()); await scan(200); await ready();
-    boxes("17:2")[0].click(); await sleep(20);
-    check("token names are never read as markup", !Q(".tokenMenu img") && !Q(".tokenLines img"), "");
+    const hostile = issues(); hostile[1].name = "<img src=x>";
+    await load(undefined, sc({ issues: hostile })); await scanAll();
+    await click(tokens("17:2:radius")[0]);
+    check("names from the file are never read as markup", !Q("img") && names()[1] === "<img src=x>", names().join());
+    key("Escape");
+    await size(360, 360);
+    check("nothing overflows at 360px", !sideways(), "");
+  });
 
-    F.style.width = "360px"; F.style.height = "360px"; await sleep(60);
-    check("at 360px nothing overflows sideways", Q(".content").scrollWidth <= Q(".content").clientWidth && QA(".tokenLines").every(l => l.scrollWidth <= l.clientWidth) && QA(".tokenBox").every(b => b.getBoundingClientRect().right <= Q("#list").getBoundingClientRect().right), "");
-    F.style.width = "440px"; F.style.height = "540px";
+  await section("18. Components: one row, one page, fixed at source", async () => {
+    const gap = ln("itemSpacing", "Gap", "12"), pad = ln("paddingTop+paddingBottom", "Padding", "24");
+    const src = (layerId, componentId, name, i, match, text, editable = true) => ({ layerId, componentId, name, editable, instanceId: "9:" + i, match, text });
+    const issues = [];
+    // Footer: 3 text layers in 2 instances, two of the layers with the same font.
+    for (let i = 0; i < 2; i++) for (const [layer, match, text] of [["1:1", "b16", "Bold 16"], ["1:2", "b16", "Bold 16"], ["1:3", "r14", "Regular 14"]]) {
+      issues.push(Object.assign(mkIssue(`I9:${i};${layer}`, "UNSTYLED_TEXT", "Label"), { source: src(layer, "1:0", "Footer", i, match, text) }));
+    }
+    // Card: spacing and a fill in 3 instances, and a fourth one with its own gap.
+    for (let i = 3; i < 6; i++) {
+      issues.push(mkToken(`9:${i}`, "HARDCODED_SPACING", "Card", [pad, gap], { source: src("2:0", "2:0", "<b>Card</b>", i, "p24g12", "") }));
+      issues.push(Object.assign(mkIssue(`9:${i}`, "ROGUE_FILL", "Card"), { source: src("2:0", "2:0", "<b>Card</b>", i, "#EEE", "#EEEEEE") }));
+    }
+    issues.push(mkToken("9:6", "HARDCODED_SPACING", "Card", [ln("itemSpacing", "Gap", "13")], { overrideOf: { componentId: "2:0", instanceId: "9:6" } }));
+    // A library component, and a fill that comes from a component but only once.
+    for (let i = 7; i < 9; i++) issues.push(Object.assign(mkIssue(`I9:${i};3:1`, "ROGUE_FILL", "Row"), { source: src("3:1", "3:0", "Data table", i, "#FFFFFF 100%", "#FFFFFF", false) }));
+    issues.push(Object.assign(mkIssue("I9:10;4:1", "ROGUE_FILL", "Alone"), { source: src("4:1", "4:0", "Badge", 10, "#000000 100%", "#000000") }));
+    const style = (id, name) => ({ candidates: [{ id: "textstyle:" + id, name, collectionName: "Text styles", note: "exact", score: 3, source: "style" }], recommendedId: "textstyle:" + id });
+    const candidates = (m) => m.kind === "text" ? (m.id === "1:3" ? style("s", "Body Small") : style("b", "Body Strong"))
+      : m.kind === "spacing" ? { lines: m.id === "9:6" ? [{ key: "itemSpacing", text: "13", candidates: [tok("space/300", "12", "−1")] }]
+        : [{ key: pad.key, text: "24", candidates: [tok("space/600", "24")] }, { key: gap.key, text: "12", candidates: [tok("space/250", "10", "−2"), tok("space/350", "14", "+2")] }] }
+      : rec(m.id, "surface/raised");
+    const summary = { total: 16, scannedElements: 40, elementsWithIssues: 13, ignored: 0 };
+    const rest = issues.filter((i) => i.type !== "UNSTYLED_TEXT");
+    const sc = (extra) => Object.assign({ issues, summary, candidates, usage: () => ({ total: 13, outside: 6 }), afterSource: { issues: rest, summary: Object.assign({}, summary, { total: 10, elementsWithIssues: 10 }) } }, extra);
+    const CARD = "<b>Card</b>";
+    const props = () => QA("#list .prop").map((p) => [".propName", ".propValue", ".token"].map((s) => p.querySelector(s).textContent).join(" "));
+    const prop = (name) => QA("#list .prop").find((p) => p.querySelector(".propName").textContent === name);
+
+    await load(undefined, sc()); await scanAll();
+    check("one row per component, whatever the types; the rest on their own", names().join() === `Footer,${CARD},Data table,Alone` && QA(".row.group").length === 3, names().join());
+    check("a row says how many instances, which types and how many issues", group(CARD).querySelector(".rowAside").textContent === "3 instances" && Array.from(group(CARD).querySelectorAll(".rowTypes span")).map((s) => s.textContent).join() === "Fill,Spacing" && group(CARD).querySelector(".rowCount").textContent === "6", group(CARD).textContent);
+    check("each distinct value is matched once, on the main component's layer", JSON.stringify(sent("autofix:candidates").map((m) => m.key).sort()) === JSON.stringify(["1:1:text", "1:3:text", "2:0:fill", "2:0:spacing", "9:6:spacing", "I9:10;4:1:fill", "I9:7;3:1:fill"]), JSON.stringify(sent("autofix:candidates").map((m) => m.key).sort()));
+    check("the button counts issues, not layers", primary() === "Fix 15 issues" && count("choice") === 1, primary());
+
+    await click(group(CARD), 60);
+    check("it opens the component's page", screen() === "page" && Q(".pageTitle").textContent === CARD && !Q("#list b") && !shown($("header")), screen());
+    check("the page says how far it reaches", Q(".pageSub").textContent === "Main component · 13 instances, 6 outside your selection", Q(".pageSub").textContent);
+    check("one line per property, the hand-changed value apart", props().join("|") === "Fill #EEEEEE surface/raised|Padding 24 space/600|Gap 12 Choose a token|Gap 13 Choose a token" && Q(".pageLabel").textContent === "Changed on one instance · not part of this fix", props().join("|"));
+    check("the green button says what updates", primary() === "Fix component · 13 instances update", primary());
+    check("nothing overflows", !sideways(), "");
+    await click(prop("Gap").querySelector(".token"));
+    check("its token menu has no Keep: that's in ⋯", itemText().join("|") === "space/25010 · −2|space/35014 · +2", itemText().join("|"));
+    await menuPick("space/350");
+    check("picking fills the line", prop("Gap").querySelector(".token").textContent === "space/350", props().join("|"));
+    await click(prop("Padding").querySelector(".iconBtn"));
+    check("⋯ has the rest", itemText().join("|") === "Show 3 layers|Keep 24", itemText().join("|"));
+    await menuPick("Show 3 layers");
+    check("Show layers selects them", JSON.stringify(sent("select-nodes")[0].ids) === '["9:3","9:4","9:5"]', JSON.stringify(sent("select-nodes")));
+    await click(prop("Fill").querySelector(".iconBtn")); await menuPick("Ignore Fill");
+    check("Ignore covers every instance", JSON.stringify(sent("issue:ignore").map((m) => m.id)) === '["9:3","9:4","9:5"]', JSON.stringify(sent("issue:ignore")));
+    await waitFor(() => !prop("Fill"));
+    check("and the property goes", !prop("Fill") && $("crumbName").textContent === CARD, props().join("|"));
+    await click("#crumbAction");
+    check("Show on canvas selects the instances", JSON.stringify(sent("select-nodes")[1].ids) === '["9:3","9:4","9:5"]', JSON.stringify(sent("select-nodes")[1]));
+    await click(QA("#list .prop").pop().querySelector(".iconBtn"));
+    check("a hand-changed value can be kept", itemText().join("|") === "Show 1 layer|Keep 13", itemText().join("|"));
+    key("Escape"); await sleep(20); key("Escape", D().body); await sleep(30);
+    check("Escape goes back to the row it came from", screen() === "list" && D().activeElement === group(CARD), screen());
+
+    await click(group("Data table"), 40);
+    check("a library component only fixes what's here", primary() === "Fix 2 issues here" && /From a team library · 2 instances here/.test(Q(".pageSub").textContent) && /change it in its library/.test(Q(".pageNote").textContent), Q(".pageSub").textContent);
+    await click("#backBtn");
+
+    await click(group("Footer"), 60);
+    await click("#primaryBtn", 0);
+    check("while it runs, the page waits", primary() === "Fixing the component…" && $("primaryBtn").disabled && QA("#list .token").every((b) => b.disabled), primary());
+    await click("#backBtn", 0);
+    check("and stays open", screen() === "page", screen());
+    check("it fixes the main component's layers, each once", JSON.stringify(sent("source:apply")[0].items.map((i) => [i.id, i.candidateId])) === JSON.stringify([["1:1", "textstyle:b"], ["1:2", "textstyle:b"], ["1:3", "textstyle:s"]]), JSON.stringify(sent("source:apply")[0].items));
+    await waitFor(() => primary() === "Fixed");
+    check("then it says Fixed", QA("#list .propDone").length === 2 && primary() === "Fixed", primary());
+    await waitFor(() => screen() === "list", 3000);
+    check("and the new results replace the list, tabs included", !group("Footer") && $("title").textContent === "10 issues" && shown($("tabBar")), $("title").textContent);
+    await click(group(CARD), 60);
+    check("a picked token is still picked", prop("Gap").querySelector(".token").textContent === "space/350", props().join("|"));
+    await click("#backBtn"); await click(group("Data table"), 40); await click("#primaryBtn", 0);
+    check("fixing a library component changes the instances' own layers", JSON.stringify(sent("source:apply")[1].items.map((i) => i.id)) === '["I9:7;3:1","I9:8;3:1"]', JSON.stringify(sent("source:apply")[1]));
+
+    await sleep(60); // its reply belongs to the page before
+    await load(undefined, sc({ sourceFixed: 0 })); await scanAll();
+    await click(group("Footer"), 40); await click("#primaryBtn", 120);
+    check("a fix that did nothing says so and can be tried again", /couldn’t be fixed/.test($("list").textContent) && /^Fix component/.test(primary()) && !$("primaryBtn").disabled, primary());
+    await click("#backBtn");
+
+    // Fix all.
+    scenario.usageDelay = 80;
+    await click("#primaryBtn", 20);
+    check("Fix all asks first when it edits main components, and waits for the count", shown($("confirm")) && Q(".go").disabled && !primary() && sent("autofix").length === 0, "");
+    await waitFor(() => !Q(".go").disabled);
+    check("it says what happens where", Q(".confirmText").textContent === "12 are fixed in Footer and <b>Card</b>: 13 instances update, 6 of them outside your selection. The other 3 are fixed on their own layers.", Q(".confirmText").textContent);
+    check("it counts instances of both components", JSON.stringify(sent("source:usage").pop().ids) === '["1:0","2:0"]', JSON.stringify(sent("source:usage").pop()));
+    key("Escape"); await sleep(20);
+    check("Escape cancels", !shown($("confirm")) && /^Fix 15 issues/.test(primary()) && sent("autofix").length === 0, primary());
+    await click("#primaryBtn", 20); await waitFor(() => !Q(".go").disabled); await click(".go", 20);
+    check("it sends the fixes at source first, then the layers", JSON.stringify(sent("autofix")[0].items.map((i) => i.id)) === JSON.stringify(["1:1", "1:2", "1:3", "2:0", "2:0", "I9:7;3:1", "I9:8;3:1", "I9:10;4:1"]), JSON.stringify(sent("autofix")[0].items.map((i) => i.id)));
+
+    // Ungrouped.
+    await load(undefined, sc()); await scanAll();
+    await more("Group by component"); await matched(); await sleep(80);
+    check("ungrouped has one row per issue", QA(".row.group").length === 0 && $("title").textContent === "16 issues" && rows().length === 15, rows().length);
+    await click("#primaryBtn");
+    check("and never edits a main component", !shown($("confirm")) && sent("autofix")[0].items.length === 15 && sent("autofix")[0].items.every((i) => /^I?9:/.test(i.id)), JSON.stringify(sent("autofix")));
+
+    await load(undefined, { issues: [mkIssue("18:1", "ROGUE_FILL")], candidates: (m) => rec(m.id) }); await scanAll();
+    await click("#moreBtn");
+    check("without components there's no grouping to switch", !itemText().some((t) => /Group/.test(t)), itemText().join());
+  });
+
+  await section("19. Fix all while it runs", async () => {
+    const issues = [mkIssue("19:1", "ROGUE_FILL", "A"), mkIssue("19:2", "ROGUE_FILL", "B"), mkIssue("19:3", "DETACHED_INSTANCE", "C"), mkIssue("19:4", "UNSTYLED_TEXT", "D")];
+    await load(undefined, { issues, summary: { total: 4, scannedElements: 10, elementsWithIssues: 4 }, candidates: (m) => m.kind === "text" ? { candidates: [] } : rec(m.id) });
+    await scanAll(); await click("#primaryBtn");
+    check("the list stays, without tabs or a green button", screen() === "fixing" && names().join() === "A,B,C" && !shown($("tabBar")) && !primary(), screen());
+    const done = (...ids) => ids.map((id) => ({ id, issueType: id === "19:3" ? "DETACHED_INSTANCE" : "ROGUE_FILL" }));
+    send({ type: "autofix:progress", phase: "start", total: 3 });
+    send({ type: "autofix:progress", phase: "batch", processed: 2, total: 3, resolved: 1, failed: 1, resolvedNow: done("19:1") }); await sleep(30);
+    check("it says how far it is", $("title").textContent === "Fixing…" && $("detail").textContent === "2 of 3 issues" && Q("#ring .arc").getAttribute("stroke-dasharray") === "67 100", $("detail").textContent);
+    const ends = () => QA("#list .rowEnd").map((e) => e.textContent).join();
+    check("only what was really fixed says Fixed", ends() === "Fixed,Fix,Relink", ends());
+    await click("#cancelBtn", 0);
+    check("Cancel answers at once", $("cancelBtn").disabled && $("cancelBtn").textContent === "Canceling…" && sent("autofix:cancel").length === 1, $("cancelBtn").textContent);
+    send({ type: "autofix:done", total: 3, resolved: 2, failed: 1, skipped: {}, resolvedItems: done("19:1", "19:3"), canceled: false }); await sleep(30);
+    check("the last ones are marked too", ends() === "Fixed,Fix,Relinked", ends());
+    send({ type: "audit-result", issues: [issues[1], issues[3]], ignoredIssues: [], summary: { total: 2, scannedElements: 10, elementsWithIssues: 2 } }); await sleep(60);
+    check("the new scan brings the list back and says what couldn't be fixed", screen() === "list" && $("detail").textContent === "1 couldn’t be fixed · 2 of 10 elements" && count("ready") === 1 && count("choice") === 1, $("detail").textContent);
+    // A relinked frame can have issues of its own, matched only after the new scan.
+    await click("#primaryBtn");
+    send({ type: "autofix:done", total: 1, resolved: 1, failed: 0, resolvedItems: done("19:2"), canceled: false });
+    send({ type: "audit-result", issues: [issues[3], mkIssue("19:5", "ROGUE_FILL", "E")], ignoredIssues: [], summary: { total: 2, scannedElements: 10, elementsWithIssues: 2 } });
+    await waitFor(() => names().join() === "E"); await sleep(60);
+    check("new issues that are ready keep that tab open", $("tabReady").getAttribute("aria-selected") === "true" && names().join() === "E", names().join());
+    await click("#primaryBtn");
+    send({ type: "autofix:done", total: 1, resolved: 1, failed: 0, resolvedItems: done("19:2"), canceled: false });
+    send({ type: "audit-error", message: "x" }); await sleep(30);
+    check("a scan that fails afterwards doesn't leave it stuck", screen() === "start" && !$("primaryBtn").disabled, screen());
   });
 
   return results;

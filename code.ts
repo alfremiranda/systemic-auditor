@@ -1,5 +1,5 @@
 const DEFAULT_W = 440;
-const DEFAULT_H = 540;
+const DEFAULT_H = 640;
 const MIN_W = 360;
 const MIN_H = 360; // shorter than the results layout, which scrolls below ~500px
 const UI_SIZE_KEY = "uiSize_v2";
@@ -204,10 +204,30 @@ type Issue = {
   nodeType?: string;
   // What was found, for the CSV: "#F5F5F5 100%" for paints, "Inter Bold 16" for text.
   value?: string;
-  // Token issues only: one line per value to fix ("Padding ↕ 16").
+  // Token issues only: one line per value to fix ("Padding vertical 16").
   lines?: TokenLine[];
   // An ignored entry that holds single kept values ("keep 14") rather than the whole issue.
   kept?: boolean;
+  // The main component this issue comes from, when the layer still has the component's own value.
+  source?: IssueSource;
+  // The layer is inside an instance of this component, but its value was changed on the instance.
+  overrideOf?: { componentId: string; instanceId: string };
+};
+
+type IssueSource = {
+  // The layer to fix: it lives in the main component.
+  layerId: string;
+  componentId: string;
+  // "Footer / Platform=Mobile" for a variant.
+  name: string;
+  // false for a team library's component, or one that was deleted from this file.
+  editable: boolean;
+  // The instance the scanned layer belongs to; "" when the scanned layer is the main component's own.
+  instanceId: string;
+  // Layers with the same value share this, so the UI can show them as one line.
+  match: string;
+  // The value for a line: "Bold 16", "#FFFFFF".
+  text: string;
 };
 
 type TokenLine = {
@@ -272,6 +292,7 @@ type AuditOptions = {
 
 let lastAuditOptions: AuditOptions | null = null;
 let lastAuditSelectionIds: string[] = [];
+let lastAuditPageId = ""; // set when the whole page was scanned, so layers added since are part of it too
 
 function isMixed(value: unknown): value is typeof figma.mixed {
   return value === figma.mixed;
@@ -698,13 +719,19 @@ async function applyInstanceOverridesToInstance(instance: InstanceNode, override
   }
 }
 
-async function applyAutofixItem(item: AutofixAllItem): Promise<{ ok: boolean; error?: string }> {
+type FixResult = { ok: boolean; error?: string };
+
+// lists: the instances of each component, shared by the fixes of one run.
+async function applyAutofixItem(item: AutofixAllItem, lists: InstanceLists = new Map()): Promise<FixResult> {
   const id = String(item.id || "");
   if (!id) return { ok: false, error: "Missing node id." };
 
   const node = await figma.getNodeByIdAsync(id);
   if (!node || !("id" in node)) return { ok: false, error: "Node not found." };
+  return keepingInstanceValues(node as SceneNode, item.issueType, lists, () => applyFix(node, item));
+}
 
+async function applyFix(node: BaseNode, item: AutofixAllItem): Promise<FixResult> {
   if (item.issueType === "DETACHED_INSTANCE" || item.kind === "detached") {
     const info = (node as unknown as DetachedInfoHolder).detachedInfo ?? null;
     if (!info) return { ok: false, error: "Node is not detached." };
@@ -1123,18 +1150,18 @@ function numberLines(values: NumberValues): TokenLine[] {
   if (same("paddingTop", "paddingRight", "paddingBottom", "paddingLeft")) {
     add("Padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft");
   } else {
-    pair("Padding ↕", "paddingTop", "Padding top", "paddingBottom", "Padding bottom");
-    pair("Padding ↔", "paddingLeft", "Padding left", "paddingRight", "Padding right");
+    pair("Padding vertical", "paddingTop", "Padding top", "paddingBottom", "Padding bottom");
+    pair("Padding horizontal", "paddingLeft", "Padding left", "paddingRight", "Padding right");
   }
 
   if (same("topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius")) {
     add("Radius", "topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius");
   } else if (same("topLeftRadius", "bottomLeftRadius") || same("topRightRadius", "bottomRightRadius")) {
-    pair("Radius left", "topLeftRadius", "Radius ↖", "bottomLeftRadius", "Radius ↙");
-    pair("Radius right", "topRightRadius", "Radius ↗", "bottomRightRadius", "Radius ↘");
+    pair("Radius left", "topLeftRadius", "Radius top left", "bottomLeftRadius", "Radius bottom left");
+    pair("Radius right", "topRightRadius", "Radius top right", "bottomRightRadius", "Radius bottom right");
   } else {
-    pair("Radius top", "topLeftRadius", "Radius ↖", "topRightRadius", "Radius ↗");
-    pair("Radius bottom", "bottomLeftRadius", "Radius ↙", "bottomRightRadius", "Radius ↘");
+    pair("Radius top", "topLeftRadius", "Radius top left", "topRightRadius", "Radius top right");
+    pair("Radius bottom", "bottomLeftRadius", "Radius bottom left", "bottomRightRadius", "Radius bottom right");
   }
   return lines;
 }
@@ -1431,11 +1458,47 @@ function textStyleHasVariableBindings(style: TextStyle): boolean {
 // The text style the same layer has in its main component, for a text layer inside an instance.
 // Instance sublayer ids are "I<instance>;…;<source>", and the last segment is the layer in the
 // innermost main component. An override (say, Semi Bold → Bold) is what dropped the style.
+// A sublayer's id is "I<instance>;<nested instance>;…;<layer>".
+const sublayerSegments = (id: string) => id.startsWith("I") ? id.slice(1).split(";") : [id];
+const joinSublayerId = (segments: readonly string[]) => segments.length > 1 ? "I" + segments.join(";") : segments[0];
+
+type MainCache = Map<string, Promise<ComponentNode | null>>;
+
+// The same layer in the main component of the instance that the first `depth` segments of its id
+// name. In a component of this file that's the rest of the id. A library component's layers have
+// other ids here, and the ones in the sublayer's id may belong to unrelated layers of this file,
+// so there it's found by its position.
+async function findLayerInMain(node: SceneNode, depth: number, mains: MainCache): Promise<BaseNode | null> {
+  const segments = sublayerSegments(node.id);
+  const instanceId = joinSublayerId(segments.slice(0, depth));
+  const path: { index: number; name: string; type: string }[] = [];
+  let n: BaseNode = node;
+  while (n.id !== instanceId) {
+    const parent: (BaseNode & ChildrenMixin) | null = n.parent;
+    if (!parent) return null;
+    path.unshift({ index: parent.children.findIndex((c) => c.id === n.id), name: n.name, type: n.type });
+    n = parent;
+  }
+  if (n.type !== "INSTANCE") return null;
+  let loading = mains.get(instanceId);
+  if (!loading) mains.set(instanceId, loading = n.getMainComponentAsync());
+  const main = await loading;
+  if (!main) return null;
+  if (!main.remote) return figma.getNodeByIdAsync(joinSublayerId(segments.slice(depth)));
+  let layer: SceneNode = main;
+  for (const step of path) {
+    const next: SceneNode | undefined = "children" in layer ? layer.children[step.index] : undefined;
+    // Something else is there when a nested instance was swapped or a slot was filled.
+    if (!next || next.type !== step.type || next.name !== step.name) return null;
+    layer = next;
+  }
+  return layer;
+}
+
 async function getMainComponentTextStyle(node: TextNode): Promise<TextStyle | null> {
   if (!node.id.startsWith("I") || node.id.indexOf(";") < 0) return null;
-  const sourceId = node.id.split(";").pop() || "";
   try {
-    const source = await figma.getNodeByIdAsync(sourceId);
+    const source = await findLayerInMain(node, sublayerSegments(node.id).length - 1, new Map());
     if (!source || source.type !== "TEXT") return null;
     const styleId = source.textStyleId;
     if (typeof styleId !== "string" || !styleId) return null;
@@ -2212,6 +2275,357 @@ async function findTokenLineCandidates(node: SceneNode, type: TokenIssueType): P
   };
 }
 
+// ---- Issues that come from a main component ----
+
+type SourceLayer = {
+  // null: the layer doesn't have this issue (or it's ignored there).
+  match: string | null;
+  text: string;
+  componentId: string;
+  name: string;
+  editable: boolean;
+};
+
+function owningComponent(node: BaseNode): ComponentNode | null {
+  for (let n: BaseNode | null = node; n && n.type !== "PAGE" && n.type !== "DOCUMENT"; n = n.parent) {
+    if (n.type === "COMPONENT") return n;
+  }
+  return null;
+}
+
+// A component deleted from the file still answers through its instances, but has no page.
+function isOnPage(node: BaseNode): boolean {
+  let n: BaseNode | null = node;
+  while (n && n.type !== "PAGE") n = n.parent;
+  return !!n;
+}
+
+// What must be equal for two layers to have "the same issue", or null when there's no open issue.
+function issueMatch(node: SceneNode, type: IssueType): string | null {
+  if (isTokenIssueType(type)) {
+    const { issue } = getTokenIssueState(node, type);
+    if (!issue) return null;
+    // Two shadows can read the same ("0 4 8") and differ in color.
+    if (type === "UNSTYLED_EFFECT") return JSON.stringify(visibleEffects(node));
+    return (issue.lines || []).map((l) => `${l.key}=${l.text}`).join(";");
+  }
+  if (isIssueIgnored(node, type)) return null;
+  if (type === "ROGUE_FILL") return hasRogueFill(node) ? describeIssueValue(node, type) : null;
+  if (type === "ROGUE_STROKE") return hasRogueStroke(node) ? describeIssueValue(node, type) : null;
+  if (type === "UNSTYLED_TEXT" && node.type === "TEXT" && hasUnstyledText(node)) {
+    return JSON.stringify([normalizeTextProps(node), isMixedTextProps(node)]);
+  }
+  return null;
+}
+
+function issueText(node: SceneNode, type: IssueType): string {
+  if (type === "UNSTYLED_TEXT" && node.type === "TEXT") {
+    const { fontName, fontSize } = node;
+    return isMixed(fontName) || isMixed(fontSize) ? "Mixed" : `${fontName.style} ${formatNumber(fontSize)}`;
+  }
+  return describeIssueValue(node, type).replace(/ 100%$/, "").replace(/^non-solid paint$/, "Not solid");
+}
+
+function readSourceLayer(node: SceneNode, type: IssueType): SourceLayer | null {
+  const component = owningComponent(node);
+  if (!component) return null;
+  const set = component.parent && component.parent.type === "COMPONENT_SET" ? component.parent : null;
+  return {
+    match: issueMatch(node, type),
+    text: issueText(node, type),
+    componentId: component.id,
+    name: set ? `${set.name} / ${component.name}` : component.name,
+    editable: !component.remote && isOnPage(component),
+  };
+}
+
+// Finds where an issue comes from, going from the outermost instance's main component inward (see
+// findLayerInMain). The source is the innermost layer that still has the issue with the same value. If the
+// first one doesn't, the value was changed on this instance, and it stays an issue of its own.
+async function findIssueSource(node: SceneNode, type: IssueType, cache: Map<string, SourceLayer | null>, mains: MainCache): Promise<Pick<Issue, "source" | "overrideOf">> {
+  const match = issueMatch(node, type);
+  if (match === null) return {};
+  const segments = sublayerSegments(node.id);
+  const read = (found: BaseNode | null): SourceLayer | null => {
+    if (!found || found.type === "PAGE" || found.type === "DOCUMENT") return null;
+    const key = `${found.id}|${type}`;
+    let layer = cache.get(key);
+    if (layer === undefined) cache.set(key, layer = readSourceLayer(found as SceneNode, type));
+    return layer;
+  };
+
+  let source: IssueSource | undefined;
+  const use = (layer: SourceLayer, layerId: string, instanceId: string) => {
+    source = { layerId, componentId: layer.componentId, name: layer.name, editable: layer.editable, instanceId, match, text: layer.text };
+  };
+
+  // Scanned directly: a layer of a main component is its own source, unless it's an instance in
+  // there that got the value from its own component.
+  if (segments.length === 1) {
+    const own = read(node);
+    if (own) use(own, node.id, "");
+  }
+  for (let k = 1; k < segments.length; k++) {
+    const found = await findLayerInMain(node, k, mains);
+    const layer = read(found);
+    // Not there when a nested instance was swapped for another component: look further in.
+    if (!found || !layer) continue;
+    const instanceId = joinSublayerId(segments.slice(0, k));
+    if (layer.match !== match) {
+      return source ? { source } : { overrideOf: { componentId: layer.componentId, instanceId } };
+    }
+    use(layer, found.id, instanceId);
+  }
+  // The instance's own padding, fill or radius: compare with its main component.
+  if (node.type === "INSTANCE") {
+    const main = await node.getMainComponentAsync();
+    const layer = read(main);
+    if (main && layer) {
+      if (layer.match === match) use(layer, main.id, node.id);
+      else if (!source) return { overrideOf: { componentId: layer.componentId, instanceId: node.id } };
+    }
+  }
+  return source ? { source } : {};
+}
+
+async function addIssueSources(issues: readonly Issue[], nodesById: ReadonlyMap<string, SceneNode>): Promise<void> {
+  const cache = new Map<string, SourceLayer | null>();
+  const mains: MainCache = new Map();
+  let done = 0;
+  for (const issue of issues) {
+    const node = issue.type === "DETACHED_INSTANCE" ? undefined : nodesById.get(issue.id);
+    if (!node) continue;
+    try {
+      Object.assign(issue, await findIssueSource(node, issue.type, cache, mains));
+    } catch {
+      // Without a source the issue is simply listed on its own.
+    }
+    if (++done % 200 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
+// ---- Values changed by hand on instances ----
+//
+// When a layer of a main component gets a token or a style, Figma drops the instances' own value
+// for it: a gap of 20 on one card becomes the component's space/300. (Only paints bound to a
+// variable leave an instance's own paint alone. Checked in a real file, 2026-12-23.) So a fix
+// reads those values first, and puts back the ones that changed.
+
+type InstanceLists = Map<string, Promise<InstanceNode[]>>;
+type LayerValue = { key: string; fonts?: FontName[]; restore: () => Promise<void> };
+
+const TEXT_STYLE_FIELDS = [
+  "textStyleId", "fontName", "fontSize", "lineHeight", "letterSpacing", "textCase", "textDecoration",
+  "paragraphSpacing", "paragraphIndent", "listSpacing", "boundVariables",
+] as const;
+
+// The same layer in every instance, going out from the component: an instance inside another
+// component comes before that component's own instances, which follow it.
+async function layersInInstances(node: SceneNode, lists: InstanceLists): Promise<SceneNode[]> {
+  const found: SceneNode[] = [];
+  const seen = new Set([node.id]);
+  const queue: SceneNode[] = [node];
+  for (let i = 0; i < queue.length; i++) {
+    const layer = queue[i];
+    const component = owningComponent(layer);
+    if (!component || component.remote) continue;
+    let list = lists.get(component.id);
+    if (!list) lists.set(component.id, list = component.getInstancesAsync());
+    for (const instance of await list) {
+      const id = layer.id === component.id ? instance.id
+        : joinSublayerId([...sublayerSegments(instance.id), ...sublayerSegments(layer.id)]);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      // Not there when a nested instance was swapped.
+      const same = await figma.getNodeByIdAsync(id);
+      if (!same) continue;
+      found.push(same as SceneNode);
+      queue.push(same as SceneNode);
+    }
+  }
+  return found;
+}
+
+function readNumberValues(node: SceneNode, type: TokenIssueType): Record<string, LayerValue> {
+  const out: Record<string, LayerValue> = {};
+  const holder = node as unknown as Record<string, unknown> & { boundVariables?: Record<string, VariableAlias | undefined> };
+  const gaps: NumberField[] = holder.layoutMode === "GRID" ? ["gridRowGap", "gridColumnGap"] : ["itemSpacing", "counterAxisSpacing"];
+  for (const field of type === "HARDCODED_RADIUS" ? RADIUS_FIELDS : [...gaps, ...PADDING_FIELDS]) {
+    const value = holder[field];
+    if (value === undefined) continue;
+    const alias = holder.boundVariables && holder.boundVariables[field];
+    out[field] = {
+      key: alias ? alias.id : String(value),
+      restore: async () => {
+        const variable = alias ? await figma.variables.getVariableByIdAsync(alias.id) : null;
+        node.setBoundVariable(field, variable);
+        if (!variable) holder[field] = value;
+      },
+    };
+  }
+  return out;
+}
+
+function readEffectValue(node: SceneNode): Record<string, LayerValue> {
+  if (!("effects" in node) || !("setEffectStyleIdAsync" in node)) return {};
+  const { effects, effectStyleId } = node;
+  return {
+    effects: {
+      key: JSON.stringify([effects, effectStyleId]),
+      restore: async () => {
+        await node.setEffectStyleIdAsync(effectStyleId);
+        if (!effectStyleId) node.effects = effects;
+      },
+    },
+  };
+}
+
+function readPaintValue(node: SceneNode, kind: "fills" | "strokes"): Record<string, LayerValue> {
+  if (kind === "fills" && node.type === "TEXT" && node.characters.length > 0) {
+    const segments = node.getStyledTextSegments(["fills", "fillStyleId"]);
+    return {
+      fills: {
+        key: distinctKeys(segments.map((s) => JSON.stringify([s.fills, s.fillStyleId]))),
+        restore: async () => {
+          for (const s of segments) {
+            await node.setRangeFillStyleIdAsync(s.start, s.end, s.fillStyleId);
+            if (!s.fillStyleId) node.setRangeFills(s.start, s.end, s.fills);
+          }
+        },
+      },
+    };
+  }
+  const holder = node as unknown as PaintHolder & { fillStyleId?: unknown; strokeStyleId?: unknown };
+  const paints = holder[kind];
+  const styleId = kind === "fills" ? holder.fillStyleId : holder.strokeStyleId;
+  if (!Array.isArray(paints) || typeof styleId !== "string") return {};
+  return {
+    [kind]: {
+      key: JSON.stringify([paints, styleId]),
+      restore: async () => {
+        if (kind === "fills" && holder.setFillStyleIdAsync) await holder.setFillStyleIdAsync(styleId);
+        if (kind === "strokes" && holder.setStrokeStyleIdAsync) await holder.setStrokeStyleIdAsync(styleId);
+        if (!styleId) holder[kind] = paints;
+      },
+    },
+  };
+}
+
+// The text itself often differs between instances; only its formatting is compared.
+function distinctKeys(keys: readonly string[]): string {
+  return Array.from(new Set(keys)).join("|");
+}
+
+function readTextValue(node: SceneNode): Record<string, LayerValue> {
+  if (node.type !== "TEXT" || node.characters.length === 0) return {};
+  const segments = node.getStyledTextSegments([...TEXT_STYLE_FIELDS]);
+  return {
+    text: {
+      key: distinctKeys(segments.map((s) => JSON.stringify(TEXT_STYLE_FIELDS.map((f) => s[f])))),
+      fonts: segments.map((s) => s.fontName),
+      restore: async () => {
+        for (const s of segments) {
+          await node.setRangeTextStyleIdAsync(s.start, s.end, s.textStyleId);
+          if (s.textStyleId) continue;
+          node.setRangeFontName(s.start, s.end, s.fontName);
+          node.setRangeFontSize(s.start, s.end, s.fontSize);
+          node.setRangeLineHeight(s.start, s.end, s.lineHeight);
+          node.setRangeLetterSpacing(s.start, s.end, s.letterSpacing);
+          node.setRangeTextCase(s.start, s.end, s.textCase);
+          node.setRangeTextDecoration(s.start, s.end, s.textDecoration);
+          node.setRangeParagraphSpacing(s.start, s.end, s.paragraphSpacing);
+          node.setRangeParagraphIndent(s.start, s.end, s.paragraphIndent);
+          node.setRangeListSpacing(s.start, s.end, s.listSpacing);
+          const bound = (s.boundVariables || {}) as Partial<Record<VariableBindableTextField, VariableAlias>>;
+          for (const field of Object.keys(bound) as VariableBindableTextField[]) {
+            const alias = bound[field];
+            const variable = alias ? await figma.variables.getVariableByIdAsync(alias.id) : null;
+            if (variable) node.setRangeBoundVariable(s.start, s.end, field, variable);
+          }
+        }
+      },
+    },
+  };
+}
+
+function readLayerValues(node: SceneNode, type: string): Record<string, LayerValue> {
+  if (type === "HARDCODED_SPACING" || type === "HARDCODED_RADIUS") return readNumberValues(node, type);
+  if (type === "UNSTYLED_EFFECT") return readEffectValue(node);
+  if (type === "UNSTYLED_TEXT") return readTextValue(node);
+  if (type === "ROGUE_FILL") return readPaintValue(node, "fills");
+  if (type === "ROGUE_STROKE") return readPaintValue(node, "strokes");
+  return {};
+}
+
+async function keepingInstanceValues(node: SceneNode, type: string, lists: InstanceLists, apply: () => Promise<FixResult>): Promise<FixResult> {
+  if (type === "DETACHED_INSTANCE" || !owningComponent(node)) return apply();
+  const before = readLayerValues(node, type);
+  const own: { layer: SceneNode; field: string; value: LayerValue }[] = [];
+  for (const layer of await layersInInstances(node, lists)) {
+    const values = readLayerValues(layer, type);
+    for (const field of Object.keys(values)) {
+      if (before[field] && values[field].key !== before[field].key) own.push({ layer, field, value: values[field] });
+    }
+  }
+  // Loaded first: with a font missing, the text couldn't be put back afterwards.
+  try {
+    for (const { value } of own) await Promise.all((value.fonts || []).map((f) => figma.loadFontAsync(f)));
+  } catch {
+    return { ok: false, error: "An instance uses a font that isn't available here, so its own text style would be lost." };
+  }
+
+  const result = await apply();
+  let lost = 0;
+  for (const { layer, field, value } of own) {
+    try {
+      const now = readLayerValues(layer, type)[field];
+      if (now && now.key !== value.key) await value.restore();
+    } catch {
+      lost += 1;
+    }
+  }
+  if (lost > 0) figma.notify(`Couldn’t keep ${lost} value${lost === 1 ? "" : "s"} changed on instances. Press Cmd+Z to undo.`, { error: true });
+  return result;
+}
+
+// How many instances change when a component changes, and how many of those are outside the area
+// that was scanned. getInstancesAsync() leaves out instances nested in other instances on pages
+// that aren't loaded, so those are added up through the components that contain them.
+async function countInstances(componentId: string, totals: Map<string, number>): Promise<{ total: number; outside: number }> {
+  const listInstances = async (id: string): Promise<InstanceNode[]> => {
+    const node = await figma.getNodeByIdAsync(id);
+    return node && node.type === "COMPONENT" ? node.getInstancesAsync() : [];
+  };
+  const total = async (id: string, instances?: InstanceNode[]): Promise<number> => {
+    const known = totals.get(id);
+    if (known !== undefined) return known;
+    totals.set(id, 0); // components can't contain themselves, but never loop on a broken file
+    const all = instances || await listInstances(id);
+    let sum = 0;
+    for (const instance of all) {
+      if (instance.id.startsWith("I")) continue;
+      sum += 1;
+      const container = owningComponent(instance);
+      if (container) sum += await total(container.id);
+    }
+    // More than that are found on loaded pages when nested instances were swapped for this one.
+    const result = Math.max(sum, all.length);
+    totals.set(id, result);
+    return result;
+  };
+
+  const instances = await listInstances(componentId);
+  const scanned = new Set(lastAuditSelectionIds);
+  const isScanned = (node: BaseNode): boolean => {
+    for (let n: BaseNode | null = node; n && n.type !== "PAGE"; n = n.parent) {
+      if (scanned.has(n.id)) return true;
+    }
+    return false;
+  };
+  const all = await total(componentId, instances);
+  return { total: all, outside: Math.max(0, all - instances.filter(isScanned).length) };
+}
+
 async function runAudit(selection: readonly SceneNode[], options: AuditOptions) {
   let docLayers = 0;
   const skipDocs = options.ignoreDocLayers !== false;
@@ -2384,6 +2798,8 @@ async function runAudit(selection: readonly SceneNode[], options: AuditOptions) 
     const label = commonFrameName(group.map((i) => i.name));
     for (const issue of group) issue.detachedComponentName = label;
   }
+  await addIssueSources(issues, new Map(nodes.map((n): [string, SceneNode] => [n.id, n])));
+
   const detachedSources = new Set(issues.filter((i) => i.detachedSourceKey).map((i) => i.detachedSourceKey)).size;
   const nestedDetached = issues.reduce((n, i) => n + (i.nestedDetached ? i.nestedDetached.length : 0), 0);
 
@@ -2414,6 +2830,12 @@ async function runAudit(selection: readonly SceneNode[], options: AuditOptions) 
 // Nodes the last scan covered, so a re-audit keeps its scope even if the user has since
 // clicked a row (which selects that single layer). Falls back to the current selection.
 async function resolveAuditTargets(): Promise<SceneNode[]> {
+  const page = lastAuditPageId ? await figma.getNodeByIdAsync(lastAuditPageId) : null;
+  if (page && page.type === "PAGE") {
+    await page.loadAsync();
+    if (page.children.length) lastAuditSelectionIds = page.children.map((node) => node.id);
+    return Array.from(page.children);
+  }
   const restored: SceneNode[] = [];
   for (const id of lastAuditSelectionIds) {
     const node = await figma.getNodeByIdAsync(id);
@@ -2425,6 +2847,71 @@ async function resolveAuditTargets(): Promise<SceneNode[]> {
   if (restored.length > 0) return restored;
   return Array.from(figma.currentPage.selection);
 }
+
+// After a fix: scans the area the user originally scanned, not whatever "locate" last selected.
+// refresh: the same results minus what was fixed, so the UI keeps its filter and scroll position.
+async function repeatLastAudit(refresh = false): Promise<void> {
+  if (!lastAuditOptions) return;
+  // A cancellation belongs to the scan the user canceled, not to this one.
+  scanCancelRequested = false;
+  const targets = await resolveAuditTargets();
+  if (targets.length > 0) {
+    const { issues, ignoredIssues, summary, canceled } = await runAudit(targets, lastAuditOptions);
+    figma.ui.postMessage({ type: "audit-result", issues, ignoredIssues, summary, canceled, refresh });
+  } else if (lastAuditSelectionIds.length > 0) {
+    figma.ui.postMessage({
+      type: "audit-result",
+      issues: [],
+      ignoredIssues: [],
+      summary: {
+        total: 0,
+        detached: 0,
+        unstyledText: 0,
+        rogueFills: 0,
+        rogueStrokes: 0,
+        spacing: 0,
+        radius: 0,
+        effects: 0,
+        scannedElements: 0,
+        elementsWithIssues: 0,
+      },
+    });
+  }
+}
+
+// ---- What's selected on the canvas, for the start screen ----
+
+const SELECTION_NAMES = 3;
+const SELECTION_NOUNS: { [type: string]: string } = {
+  FRAME: "frame", SECTION: "section", INSTANCE: "instance", COMPONENT: "component", COMPONENT_SET: "component",
+};
+
+// Only the top level is read: counting what's inside would stall Figma on every click.
+function postSelection(): void {
+  const page = figma.currentPage;
+  const selection = page.selection;
+  const first = selection.length ? SELECTION_NOUNS[selection[0].type] : undefined;
+  const same = first && selection.every((node) => SELECTION_NOUNS[node.type] === first);
+  figma.ui.postMessage({
+    type: "selection",
+    count: selection.length,
+    noun: same ? first : "layer",
+    names: selection.slice(0, SELECTION_NAMES).map((node) => node.name),
+    pageEmpty: page.children.length === 0,
+  });
+}
+
+// Dragging a selection box fires this for every layer it touches.
+let selectionTimer: ReturnType<typeof setTimeout> | null = null;
+function selectionChanged(): void {
+  if (selectionTimer) return;
+  selectionTimer = setTimeout(() => {
+    selectionTimer = null;
+    postSelection();
+  }, 60);
+}
+figma.on("selectionchange", selectionChanged);
+figma.on("currentpagechange", selectionChanged);
 
 let resizeSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let optionsSaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2483,6 +2970,11 @@ async function handleMessage(msg: UiMessage): Promise<void> {
     return;
   }
 
+  if (msg.type === "get-selection") {
+    postSelection();
+    return;
+  }
+
   if (msg.type === "get-saved-options") {
     const saved = await figma.clientStorage.getAsync(SCANNER_OPTIONS_STORAGE_KEY);
     figma.ui.postMessage({ type: "saved-options", options: saved && typeof saved === "object" ? saved : null });
@@ -2512,10 +3004,19 @@ async function handleMessage(msg: UiMessage): Promise<void> {
     let processed = 0;
     let canceled = false;
     const resolvedItems: Array<{ id: string; issueType: IssueType }> = [];
+    const lists: InstanceLists = new Map();
+
+    // Each message carries what was fixed since the last one, so the UI can mark those rows.
+    let reported = 0;
+    const reportProgress = () => {
+      const resolvedNow = resolvedItems.slice(reported);
+      reported = resolvedItems.length;
+      figma.ui.postMessage({ type: "autofix:progress", phase: "batch", processed, total, resolved, failed, resolvedNow });
+    };
 
     figma.ui.postMessage({ type: "autofix:progress", phase: "start", total });
     await new Promise((r) => setTimeout(r, 0));
-    figma.ui.postMessage({ type: "autofix:progress", phase: "batch", processed, total, resolved, failed });
+    reportProgress();
 
     try {
       batchLoop: for (let i = 0; i < ordered.length; i += 50) {
@@ -2531,7 +3032,7 @@ async function handleMessage(msg: UiMessage): Promise<void> {
           }
           const item = batch[j];
           try {
-            const result = await applyAutofixItem(item);
+            const result = await applyAutofixItem(item, lists);
             if (result.ok) {
               resolved += 1;
               resolvedItems.push({ id: item.id, issueType: item.issueType });
@@ -2543,11 +3044,11 @@ async function handleMessage(msg: UiMessage): Promise<void> {
           }
           processed += 1;
           if (processed % 10 === 0) {
-            figma.ui.postMessage({ type: "autofix:progress", phase: "batch", processed, total, resolved, failed });
+            reportProgress();
             await new Promise((r) => setTimeout(r, 0));
           }
         }
-        figma.ui.postMessage({ type: "autofix:progress", phase: "batch", processed, total, resolved, failed });
+        reportProgress();
         await new Promise((r) => setTimeout(r, 20));
       }
     } catch {
@@ -2559,29 +3060,72 @@ async function handleMessage(msg: UiMessage): Promise<void> {
       }
       autofixCancelRequested = false;
       autofixRunning = false;
-      // Re-audit the area the user originally scanned, not whatever "locate" last selected.
-      const auditTargets = await resolveAuditTargets();
-      if (lastAuditOptions && auditTargets.length > 0) {
-        const { issues, ignoredIssues, summary } = await runAudit(auditTargets, lastAuditOptions);
-        figma.ui.postMessage({ type: "audit-result", issues, ignoredIssues, summary });
-      } else if (lastAuditOptions && lastAuditSelectionIds.length > 0) {
-        figma.ui.postMessage({
-          type: "audit-result",
-          issues: [],
-          ignoredIssues: [],
-          summary: {
-            total: 0,
-            detached: 0,
-            unstyledText: 0,
-            rogueFills: 0,
-            rogueStrokes: 0,
-            spacing: 0,
-            radius: 0,
-            effects: 0,
-            scannedElements: 0,
-            elementsWithIssues: 0,
-          },
-        });
+      try {
+        await repeatLastAudit();
+      } catch (e) {
+        // The UI waits for this scan.
+        figma.ui.postMessage({ type: "audit-error", message: stringifyMessage(e) || "Scan failed." });
+      }
+    }
+    return;
+  }
+
+  // How far a fix at source reaches, for the confirmation.
+  if (msg.type === "source:usage") {
+    const ids = Array.isArray(msg.ids) ? msg.ids.map(String) : [];
+    const totals = new Map<string, number>();
+    let total = 0;
+    let outside = 0;
+    let ok = true;
+    for (const id of ids) {
+      try {
+        const usage = await countInstances(id, totals);
+        total += usage.total;
+        outside += usage.outside;
+      } catch {
+        ok = false;
+      }
+    }
+    figma.ui.postMessage({ type: "source:usage", key: String(msg.key || ""), total, outside, ok });
+    return;
+  }
+
+  // One group's fix: the layers of a main component, or its instances' layers here when the
+  // component lives in a library. Both go through the same code as every other fix.
+  if (msg.type === "source:apply") {
+    const key = String(msg.key || "");
+    const items = Array.isArray(msg.items) ? msg.items as AutofixAllItem[] : [];
+    if (autofixRunning) {
+      figma.ui.postMessage({ type: "source:result", key, ok: false, fixed: 0 });
+      return;
+    }
+    autofixRunning = true;
+    let fixed = 0;
+    let error = "";
+    const lists: InstanceLists = new Map();
+    try {
+      for (let i = 0; i < items.length; i++) {
+        try {
+          const result = await applyAutofixItem(items[i], lists);
+          if (result.ok) fixed += 1;
+          else error = result.error || error;
+        } catch (e) {
+          error = stringifyMessage(e) || error;
+        }
+        if ((i + 1) % 20 === 0) await new Promise((r) => setTimeout(r, 0));
+      }
+    } finally {
+      autofixRunning = false;
+    }
+    const failed = items.length - fixed;
+    if (failed > 0) figma.notify(`Couldn’t fix ${failed} of ${items.length} layer${items.length === 1 ? "" : "s"}. ${error}`.trim(), { error: true });
+    figma.ui.postMessage({ type: "source:result", key, ok: fixed > 0 && failed === 0, fixed });
+    if (fixed > 0) {
+      try {
+        await repeatLastAudit(true);
+      } catch (e) {
+        // The UI waits for this scan.
+        figma.ui.postMessage({ type: "audit-error", message: stringifyMessage(e) || "Scan failed." });
       }
     }
     return;
@@ -2668,7 +3212,8 @@ async function handleMessage(msg: UiMessage): Promise<void> {
           reply(false, "Node not found.");
           return;
         }
-        const result = await applyTokenBindings(node as SceneNode, issueType, Array.isArray(msg.bindings) ? msg.bindings as TokenBinding[] : []);
+        const bindings = Array.isArray(msg.bindings) ? msg.bindings as TokenBinding[] : [];
+        const result = await keepingInstanceValues(node as SceneNode, issueType, new Map(), () => applyTokenBindings(node as SceneNode, issueType, bindings));
         reply(result.ok, result.error);
         // Off-scale values stay behind, so the row may have lines left.
         postTokenIssueState(node as SceneNode, issueType);
@@ -2721,7 +3266,10 @@ async function handleMessage(msg: UiMessage): Promise<void> {
           /* library variables are optional */
         });
     }
-    const selection = figma.currentPage.selection;
+    // page: everything on it. last: the area of the last scan. Otherwise, what's selected.
+    const selection = msg.scope === "page" ? figma.currentPage.children
+      : msg.scope === "last" ? await resolveAuditTargets()
+      : figma.currentPage.selection;
 
     if (selection.length === 0) {
       figma.ui.postMessage({ type: "no-selection" });
@@ -2739,6 +3287,7 @@ async function handleMessage(msg: UiMessage): Promise<void> {
     };
     lastAuditOptions = options;
     lastAuditSelectionIds = selection.map((node) => node.id);
+    if (msg.scope !== "last") lastAuditPageId = msg.scope === "page" ? figma.currentPage.id : "";
     // Reset here, not inside runAudit itself — runAudit is also called from the autofix
     // finally block to re-run the last audit, and that re-audit must never inherit a
     // cancellation meant for this user-initiated scan.

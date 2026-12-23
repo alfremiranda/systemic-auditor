@@ -24,8 +24,10 @@ function boot({ storage = {}, nodes = {}, selection = [], fetchImpl, collections
   const store = new Map(Object.entries(storage));
   const posted = [];
   const MIXED = Symbol("mixed");
+  const handlers = {};
   const figma = {
     showUI() {}, mixed: MIXED,
+    on: (name, fn) => { handlers[name] = fn; },
     notify: () => {},
     ui: { resize() {}, postMessage: m => posted.push(m), onmessage: null },
     clientStorage: {
@@ -33,8 +35,8 @@ function boot({ storage = {}, nodes = {}, selection = [], fetchImpl, collections
       setAsync: async (k, v) => { store.set(k, v); },
       deleteAsync: async k => { store.delete(k); },
     },
-    currentPage: { id: "p1", name: "Page", selection, children: Object.values(nodes).filter(n => !n.parent) },
-    getNodeByIdAsync: async id => nodes[id] || null,
+    currentPage: { id: "p1", type: "PAGE", name: "Page", loadAsync: async () => {}, selection, children: Object.values(nodes).filter(n => !n.parent) },
+    getNodeByIdAsync: async id => nodes[id] || (id === figma.currentPage.id ? figma.currentPage : null),
     getStyleByIdAsync: async id => effectStyles.find(s => s.id === id) || null,
     getLocalEffectStylesAsync: async () => effectStyles,
     getLocalTextStylesAsync: async () => [],
@@ -53,7 +55,7 @@ function boot({ storage = {}, nodes = {}, selection = [], fetchImpl, collections
   };
   const ctx = vm.createContext({ figma, __html__: "", console, setTimeout, clearTimeout, Date, Math, fetch: fetchImpl || (async () => { throw new Error("offline"); }) });
   vm.runInContext(CODE, ctx);
-  return { figma, ctx, posted, store, get: n => vm.runInContext(n, ctx), send: m => figma.ui.onmessage(m) };
+  return { figma, ctx, posted, store, handlers, get: n => vm.runInContext(n, ctx), send: m => figma.ui.onmessage(m) };
 }
 const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b }, opacity: 1, visible: true });
 
@@ -273,6 +275,50 @@ const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b }, opacity: 1, vis
     assert.strictEqual(issues.length, 0, "no nodes should have been processed before the break");
   });
 
+  await test("the start screen hears what is selected, once per burst of changes", async () => {
+    const nodes = {};
+    for (const [id, type, name] of [["f:1", "FRAME", "Login"], ["f:2", "FRAME", "Home"], ["f:3", "FRAME", "Cart"], ["f:4", "FRAME", "Pay"], ["t:1", "TEXT", "Label"]]) nodes[id] = { id, type, name };
+    const b = boot({ nodes, selection: [nodes["f:1"], nodes["f:2"], nodes["f:3"], nodes["f:4"]] });
+    const last = () => JSON.parse(JSON.stringify(b.posted.filter(m => m.type === "selection").pop()));
+    await b.send({ type: "get-selection" });
+    eq(last(), { type: "selection", count: 4, noun: "frame", names: ["Login", "Home", "Cart"], pageEmpty: false });
+    b.posted.length = 0;
+    b.figma.currentPage.selection = [nodes["f:1"], nodes["t:1"]];
+    b.handlers.selectionchange(); b.handlers.selectionchange(); b.handlers.currentpagechange();
+    await new Promise(r => setTimeout(r, 90));
+    eq(b.posted.length, 1);
+    eq([last().count, last().noun], [2, "layer"]);
+    b.figma.currentPage = { id: "p2", name: "Empty", selection: [], children: [] };
+    await b.send({ type: "get-selection" });
+    eq([last().count, last().names.length, last().pageEmpty], [0, 0, true]);
+  });
+
+  await test("a scan can cover the whole page, or the last area again", async () => {
+    const paint = [solid(1, 0, 0)];
+    const nodes = {};
+    for (const id of ["w:1", "w:2", "w:3"]) nodes[id] = { id, type: "RECTANGLE", name: id, fills: paint, strokes: [], x: 0, visible: true, getPluginData: () => "", parent: null };
+    const b = boot({ nodes });
+    const options = { scanChildren: true, checkRogueFills: true, checkRogueStrokes: false, checkDetached: false, checkTextStyles: false };
+    const ids = async (scope) => {
+      b.posted.length = 0;
+      await b.send({ type: "run-audit", options, scope });
+      const reply = b.posted.find(m => m.type === "audit-result" || m.type === "no-selection");
+      return reply.type === "no-selection" ? reply.type : Array.from(reply.issues, i => i.id);
+    };
+    eq(await ids(undefined), "no-selection");
+    eq(await ids("page"), ["w:1", "w:2", "w:3"]);
+    // Scanning the page again includes what was added to it, wherever the user is now.
+    const page = b.figma.currentPage;
+    nodes["w:4"] = Object.assign({}, nodes["w:3"], { id: "w:4", name: "w:4" });
+    page.children.push(nodes["w:4"]);
+    eq(await ids("last"), ["w:1", "w:2", "w:3", "w:4"]);
+    eq(await ids("last"), ["w:1", "w:2", "w:3", "w:4"]);
+    b.figma.currentPage.selection = [nodes["w:2"]];
+    eq(await ids(undefined), ["w:2"]);
+    b.figma.currentPage.selection = [];
+    eq(await ids("last"), ["w:2"]);
+  });
+
   await test("a fresh run-audit is not canceled by a stale flag from a previous cancel", async () => {
     const n = makeNode({ id: "c2:1", type: "RECTANGLE", fills: [solid(1, 0, 0)] });
     const b = boot({ nodes: { "c2:1": n }, selection: [n] });
@@ -420,9 +466,16 @@ const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b }, opacity: 1, vis
   const textProps = (style) => ({ fontName: { family: "Inter", style }, fontSize: 16, lineHeight: { unit: "PIXELS", value: 22 }, letterSpacing: { unit: "PIXELS", value: 0 }, characters: "Use cases" });
   const bodyStrong = { id: "S:body-strong", type: "TEXT", name: "Body Strong", fontName: { family: "Inter", style: "Semi Bold" }, fontSize: 16, lineHeight: { unit: "PIXELS", value: 22 }, letterSpacing: { unit: "PIXELS", value: 0 } };
 
+  // The layer inside an instance of the component that holds the source layer.
+  const inInstance = (source, layer, remote = false) => {
+    const main = makeNode({ id: "2087:1", type: "COMPONENT", remote, children: [source] });
+    makeNode({ id: layer.id.slice(1).split(";")[0], type: "INSTANCE", getMainComponentAsync: async () => main, children: [layer] });
+  };
+
   await test("an overridden text layer inside an instance suggests its main component's style, but Fix all won't auto-apply it", async () => {
     const source = makeNode({ id: "2087:8486", type: "TEXT", textStyleId: bodyStrong.id, ...textProps("Semi Bold") });
     const layer = makeNode({ id: "I321:11146;2087:8486", type: "TEXT", textStyleId: "", ...textProps("Bold") });
+    inInstance(source, layer);
     const b = boot({ nodes: { [source.id]: source, [layer.id]: layer } });
     b.figma.getStyleByIdAsync = async (id) => (id === bodyStrong.id ? bodyStrong : null);
     b.figma.getLocalTextStylesAsync = async () => [bodyStrong];
@@ -436,12 +489,23 @@ const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b }, opacity: 1, vis
   await test("when the main component's style also matches the layer exactly, it is the recommendation", async () => {
     const source = makeNode({ id: "2087:9000", type: "TEXT", textStyleId: bodyStrong.id, ...textProps("Semi Bold") });
     const layer = makeNode({ id: "I1:1;2087:9000", type: "TEXT", textStyleId: "", ...textProps("Semi Bold") });
+    inInstance(source, layer);
     const b = boot({ nodes: { [source.id]: source, [layer.id]: layer } });
     b.figma.getStyleByIdAsync = async (id) => (id === bodyStrong.id ? bodyStrong : null);
     b.figma.getLocalTextStylesAsync = async () => [bodyStrong];
     const r = await b.get("findTextCandidates")(layer);
     assert.strictEqual(r.recommendedId, "textstyle:" + bodyStrong.id);
     assert.strictEqual(r.suggestedId, null);
+  });
+
+  await test("the main component's style is found in a library component too, whose layers have other ids here", async () => {
+    const source = makeNode({ id: "1:77", name: "Label", type: "TEXT", textStyleId: bodyStrong.id, ...textProps("Semi Bold") });
+    const layer = makeNode({ id: "I1:1;2087:9000", name: "Label", type: "TEXT", textStyleId: "", ...textProps("Bold") });
+    inInstance(source, layer, true);
+    const b = boot({ nodes: { [layer.id]: layer } });
+    b.figma.getStyleByIdAsync = async (id) => (id === bodyStrong.id ? bodyStrong : null);
+    const r = await b.get("findTextCandidates")(layer);
+    assert.strictEqual(r.suggestedId, "textstyle:" + bodyStrong.id);
   });
 
   await test("issues carry nodeType, a readable value, and which text props are variable-bound", async () => {
@@ -538,7 +602,7 @@ const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b }, opacity: 1, vis
     paddingTop: 0, paddingRight: 0, paddingBottom: 0, paddingLeft: 0,
     topLeftRadius: 0, topRightRadius: 0, bottomRightRadius: 0, bottomLeftRadius: 0,
     boundVariables: {}, children: [kid(id + "a"), kid(id + "b")],
-    setBoundVariable(f, v) { this.boundVariables = Object.assign({}, this.boundVariables, { [f]: { type: "VARIABLE_ALIAS", id: v.id } }); this[f] = v.resolveForConsumer(this).value; },
+    setBoundVariable(f, v) { if (!v) { delete this.boundVariables[f]; return; } this.boundVariables = Object.assign({}, this.boundVariables, { [f]: { type: "VARIABLE_ALIAS", id: v.id } }); this[f] = v.resolveForConsumer(this).value; },
     async setEffectStyleIdAsync(sid) { this.effectStyleId = sid; },
   }, props));
   const pad = (t, r, b, l) => ({ paddingTop: t, paddingRight: r, paddingBottom: b, paddingLeft: l });
@@ -549,7 +613,7 @@ const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b }, opacity: 1, vis
   await test("spacing: one line per decision (gap, vertical, horizontal, or each side)", async () => {
     const b = boot();
     const L = (props) => linesOf(b, frame("s", props), "HARDCODED_SPACING");
-    eq(L({ itemSpacing: 12, ...pad(16, 24, 16, 24) }), ["Gap 12", "Padding ↕ 16", "Padding ↔ 24"]);
+    eq(L({ itemSpacing: 12, ...pad(16, 24, 16, 24) }), ["Gap 12", "Padding vertical 16", "Padding horizontal 24"]);
     eq(L(pad(16, 16, 16, 16)), ["Padding 16"]);
     eq(L(pad(1, 2, 3, 4)), ["Padding top 1", "Padding bottom 3", "Padding left 4", "Padding right 2"]);
     eq(L(pad(16, 0, 0, 0)), ["Padding top 16"]);
@@ -572,7 +636,7 @@ const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b }, opacity: 1, vis
   await test("spacing: bound sides drop out, the hardcoded ones stay", async () => {
     const b = boot();
     const bound = (...f) => Object.fromEntries(f.map(k => [k, { type: "VARIABLE_ALIAS", id: "x" }]));
-    eq(linesOf(b, frame("s", { itemSpacing: 12, ...pad(16, 24, 16, 24), boundVariables: bound("itemSpacing", "paddingTop") }), "HARDCODED_SPACING"), ["Padding bottom 16", "Padding ↔ 24"]);
+    eq(linesOf(b, frame("s", { itemSpacing: 12, ...pad(16, 24, 16, 24), boundVariables: bound("itemSpacing", "paddingTop") }), "HARDCODED_SPACING"), ["Padding bottom 16", "Padding horizontal 24"]);
   });
 
   await test("radius: equal corners are one line, pairs and single corners are named", async () => {
@@ -581,7 +645,7 @@ const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b }, opacity: 1, vis
     eq(L(8, 8, 8, 8), ["Radius 8"]);
     eq(L(16, 16, 0, 0), ["Radius top 16"]);
     eq(L(8, 0, 0, 8), ["Radius left 8"]);
-    eq(L(8, 0, 0, 0), ["Radius ↖ 8"]);
+    eq(L(8, 0, 0, 0), ["Radius top left 8"]);
     eq(L(0, 0, 0, 0), []);
     eq(linesOf(b, frame("cs", { type: "COMPONENT_SET", ...corners(5, 5, 5, 5) }), "HARDCODED_RADIUS"), []);
     eq(linesOf(b, makeNode({ id: "e", type: "ELLIPSE", cornerRadius: 8 }), "HARDCODED_RADIUS"), []);
@@ -677,7 +741,7 @@ const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b }, opacity: 1, vis
     eq(Object.keys(f.boundVariables), ["itemSpacing", "paddingLeft", "paddingRight"]);
     const r = b.posted.find(m => m.type === "autofix:result");
     eq([r.ok, r.kind, r.issueType], [true, "spacing", "HARDCODED_SPACING"]);
-    eq(b.posted.find(m => m.type === "issue:state").issue.lines.map(l => l.label), ["Padding ↕"]);
+    eq(b.posted.find(m => m.type === "issue:state").issue.lines.map(l => l.label), ["Padding vertical"]);
   });
 
   await test("a value edited since the scan is not bound", async () => {
@@ -694,12 +758,12 @@ const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b }, opacity: 1, vis
     const b = boot({ nodes: { k: f } });
     const state = () => b.posted.filter(m => m.type === "issue:state").pop();
     await b.send({ type: "issue:keep", id: "k", issueType: "HARDCODED_SPACING", line: "paddingTop+paddingBottom" });
-    eq(state().issue.lines.map(l => l.label), ["Gap", "Padding ↔"]);
-    eq([state().ignoredIssue.kept, state().ignoredIssue.value], [true, "Padding ↕ 14"]);
+    eq(state().issue.lines.map(l => l.label), ["Gap", "Padding horizontal"]);
+    eq([state().ignoredIssue.kept, state().ignoredIssue.value], [true, "Padding vertical 14"]);
     const { summary } = await b.get("runAudit")([f], ALL);
     eq([summary.spacing, summary.ignored], [1, 1]);
     f.paddingTop = 20;
-    eq(linesOf(b, f, "HARDCODED_SPACING"), ["Gap 12", "Padding top 20", "Padding ↔ 24"]);
+    eq(linesOf(b, f, "HARDCODED_SPACING"), ["Gap 12", "Padding top 20", "Padding horizontal 24"]);
     f.paddingTop = 14;
     await b.send({ type: "issue:unignore", id: "k", issueType: "HARDCODED_SPACING" });
     eq([state().issue.lines.length, state().ignoredIssue], [3, null]);
@@ -753,6 +817,240 @@ const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b }, opacity: 1, vis
     const lines = await candidatesFor(b, "p", "spacing");
     eq(lines[0].candidates.map(c => c.name), ["space/12"]);
     eq([peak, b.get("numberVariables").library.size, b.get("numberVariables").importErrors], [40, 89, 2]);
+  });
+
+  // ---------- Issues that come from a main component ----------
+  // Footer (in a set) holds a label; Page has instances of it, and Shell nests one.
+  const RED = [solid(1, 0, 0)], BLUE = [solid(0, 0, 1)];
+  const FILLS = { scanChildren: true, checkRogueFills: true, checkRogueStrokes: false, checkDetached: false, checkTextStyles: false, checkSpacing: true, checkRadius: false, checkEffects: false };
+  function componentFile({ remote = false, onPage = true } = {}) {
+    const nodes = {};
+    const add = (props) => (nodes[props.id] = makeNode(props));
+    const footer = add({ id: "1:0", type: "COMPONENT", name: "Platform=Mobile", remote, children: [add({ id: "1:1", name: "Label", fills: RED })] });
+    const set = add({ id: "1:9", type: "COMPONENT_SET", name: "Footer", children: [footer] });
+    const nested = add({ id: "2:1", type: "INSTANCE", name: "Footer", children: [add({ id: "I2:1;1:1", name: "Label", fills: RED })], getMainComponentAsync: async () => footer });
+    const shell = add({ id: "2:0", type: "COMPONENT", name: "Shell", children: [nested] });
+    const use = (id, fills) => add({ id, type: "INSTANCE", name: "Footer", children: [add({ id: `I${id};1:1`, name: "Label", fills })], getMainComponentAsync: async () => footer });
+    const useShell = (id, fills) => add({ id, type: "INSTANCE", name: "Shell", getMainComponentAsync: async () => shell, children: [
+      add({ id: `I${id};2:1`, type: "INSTANCE", name: "Footer", getMainComponentAsync: async () => footer, children: [add({ id: `I${id};2:1;1:1`, name: "Label", fills })] }),
+    ] });
+    const frame1 = add({ id: "8:0", type: "FRAME", name: "Screen", children: [use("9:1", RED), use("9:2", RED), use("9:3", BLUE), useShell("9:4", RED)] });
+    const frame2 = add({ id: "8:1", type: "FRAME", name: "Elsewhere", children: [use("9:5", RED), useShell("9:6", RED)] });
+    makeNode({ id: "p1", type: "PAGE", name: "Page", children: [...(onPage ? [set] : []), shell, frame1, frame2] });
+    // Like Figma: direct instances everywhere, nested ones only where they're loaded.
+    footer.getInstancesAsync = async () => [nodes["9:1"], nodes["9:2"], nodes["9:3"], nodes["9:5"], nested, nodes["I9:4;2:1"]];
+    shell.getInstancesAsync = async () => [nodes["9:4"], nodes["9:6"]];
+    return { nodes, footer, frame1 };
+  }
+  const byId = (issues) => Object.fromEntries(issues.map(i => [i.id, i]));
+
+  await test("source: a layer with the main component's value points to it, a changed one is an override", async () => {
+    const { nodes, frame1 } = componentFile();
+    const { issues } = await boot({ nodes }).get("runAudit")([frame1], FILLS);
+    const got = byId(issues);
+    eq(Object.keys(got), ["I9:1;1:1", "I9:2;1:1", "I9:3;1:1", "I9:4;2:1;1:1"]);
+    eq(got["I9:1;1:1"].source, { layerId: "1:1", componentId: "1:0", name: "Footer / Platform=Mobile", editable: true, instanceId: "9:1", match: "#FF0000 100%", text: "#FF0000" });
+    assert.strictEqual(got["I9:3;1:1"].source, undefined);
+    eq(got["I9:3;1:1"].overrideOf, { componentId: "1:0", instanceId: "9:3" });
+  });
+
+  await test("source: nested instances resolve to the innermost component that has the value", async () => {
+    const { nodes, frame1 } = componentFile();
+    const run = boot({ nodes }).get("runAudit");
+    let deep = byId((await run([frame1], FILLS)).issues)["I9:4;2:1;1:1"].source;
+    eq([deep.layerId, deep.componentId, deep.instanceId], ["1:1", "1:0", "I9:4;2:1"]);
+    // Shell overrides the color, so Shell is where it has to be fixed.
+    nodes["I2:1;1:1"].fills = BLUE;
+    nodes["I9:4;2:1;1:1"].fills = BLUE;
+    deep = byId((await run([frame1], FILLS)).issues)["I9:4;2:1;1:1"].source;
+    eq([deep.layerId, deep.componentId, deep.name, deep.instanceId], ["I2:1;1:1", "2:0", "Shell", "9:4"]);
+  });
+
+  await test("source: scanning the main component itself gives the same source as its instances", async () => {
+    const { nodes, footer } = componentFile();
+    const { issues } = await boot({ nodes }).get("runAudit")([footer], FILLS);
+    eq([issues.length, issues[0].source.layerId, issues[0].source.componentId, issues[0].source.instanceId], [1, "1:1", "1:0", ""]);
+  });
+
+  await test("source: a library component, or one deleted from the file, can't be edited", async () => {
+    for (const opts of [{ remote: true }, { onPage: false }]) {
+      const { nodes, frame1 } = componentFile(opts);
+      const { issues } = await boot({ nodes }).get("runAudit")([frame1], FILLS);
+      assert.strictEqual(byId(issues)["I9:1;1:1"].source.editable, false, JSON.stringify(opts));
+    }
+  });
+
+  await test("source: a library component's layers are found by position, never by an id that's taken here", async () => {
+    // Ids as in a real file: the instance's say 58:1, the component's own layers got others, and 58:1 is somebody else.
+    const nodes = {};
+    const add = (props) => (nodes[props.id] = makeNode(props));
+    const lib = add({ id: "3:0", type: "COMPONENT", name: "Chip", remote: true, children: [add({ id: "3:1", name: "Icon" }), add({ id: "3:2", name: "Label", fills: RED })] });
+    const use = (id) => add({ id, type: "INSTANCE", name: "Chip", getMainComponentAsync: async () => lib, children: [add({ id: `I${id};58:0`, name: "Icon" }), add({ id: `I${id};58:1`, name: "Label", fills: RED })] });
+    const other = add({ id: "4:0", type: "COMPONENT", name: "Unrelated", children: [add({ id: "58:1", name: "Label", fills: RED })] });
+    const root = add({ id: "8:0", type: "FRAME", children: [use("9:1"), use("9:2")] });
+    makeNode({ id: "p1", type: "PAGE", children: [other, root] });
+    const run = boot({ nodes }).get("runAudit");
+    let got = byId((await run([root], FILLS)).issues);
+    eq([got["I9:1;58:1"].source.layerId, got["I9:1;58:1"].source.name, got["I9:1;58:1"].source.editable, got["I9:2;58:1"].source.instanceId], ["3:2", "Chip", false, "9:2"]);
+    // Swapped or slotted content: another layer is at that position, so there's no source.
+    lib.children[1].name = "Something else";
+    got = byId((await run([root], FILLS)).issues);
+    eq([got["I9:1;58:1"].source, got["I9:1;58:1"].overrideOf], [undefined, undefined]);
+  });
+
+  await test("source: an ignored source layer isn't one", async () => {
+    const { nodes, frame1 } = componentFile();
+    nodes["1:1"].setPluginData("systemic:ignore:ROGUE_FILL", "1");
+    const { issues } = await boot({ nodes }).get("runAudit")([frame1], FILLS);
+    // The copy inside Shell isn't ignored, so that one can still be fixed there.
+    eq(issues.filter(i => i.source).map(i => [i.id, i.source.layerId]), [["I9:4;2:1;1:1", "I2:1;1:1"]]);
+  });
+
+  const cardFile = () => {
+    const main = frame("5:0", { type: "COMPONENT", itemSpacing: 12 });
+    const use = (id, gap) => frame(id, { type: "INSTANCE", itemSpacing: gap, getMainComponentAsync: async () => main });
+    const uses = [use("5:1", 12), use("5:2", 12), use("5:3", 14)];
+    main.getInstancesAsync = async () => uses;
+    const root = makeNode({ id: "5:9", type: "FRAME", children: uses });
+    makeNode({ id: "p1", type: "PAGE", children: [main, root] });
+    return { main, uses, root, nodes: Object.fromEntries([main, root, ...uses].map(n => [n.id, n])) };
+  };
+
+  await test("source: an instance's own spacing is compared with its main component", async () => {
+    const { nodes, root } = cardFile();
+    const got = byId((await boot({ nodes }).get("runAudit")([root], FILLS)).issues);
+    eq([got["5:1"].source.layerId, got["5:1"].source.match, got["5:1"].source.instanceId], ["5:0", "itemSpacing=12", "5:1"]);
+    eq([got["5:3"].source, got["5:3"].overrideOf], [undefined, { componentId: "5:0", instanceId: "5:3" }]);
+  });
+
+  await test("source:usage counts nested instances too, and those outside the scanned area", async () => {
+    const { nodes, frame1 } = componentFile();
+    const b = boot({ nodes, selection: [frame1] });
+    await b.send({ type: "run-audit", options: FILLS });
+    await b.send({ type: "source:usage", key: "k", ids: ["1:0"] });
+    // Direct: 9:1 9:2 9:3 9:5 and the one in Shell; through Shell: 9:4 9:6. In the selection: 9:1 9:2 9:3 and the one in 9:4.
+    eq(b.posted.find(m => m.type === "source:usage"), { type: "source:usage", key: "k", total: 7, outside: 3, ok: true });
+  });
+
+  const gapFix = (id, text = "12") => ({ id, issueType: "HARDCODED_SPACING", kind: "spacing", candidateId: "", bindings: [{ line: "itemSpacing", text, candidateId: "V:space/300" }] });
+
+  await test("source:apply edits the main component, answers, then scans again", async () => {
+    const { nodes, main, root } = cardFile();
+    const b = boot({ nodes, selection: [root], collections: [COL], numbers: SPACE });
+    await b.send({ type: "run-audit", options: FILLS });
+    b.posted.length = 0;
+    await b.send({ type: "source:apply", key: "k", items: [gapFix("5:0")] });
+    eq(Object.keys(main.boundVariables), ["itemSpacing"]);
+    const replies = b.posted.filter(m => m.type === "source:result" || m.type === "audit-result");
+    eq(replies.map(m => m.type), ["source:result", "audit-result"]);
+    eq([replies[0].key, replies[0].ok, replies[0].fixed, replies[1].refresh], ["k", true, 1, true]);
+  });
+
+  // Like Figma: a main component's new binding or style replaces the instances' own value.
+  const follow = (main, method, uses, copy) => {
+    const original = main[method];
+    main[method] = function (...args) { const r = original && original.apply(this, args); uses.forEach(u => copy(u, ...args)); return r; };
+  };
+
+  await test("a fix in a main component keeps the values changed on its instances", async () => {
+    const { nodes, main, uses, root } = cardFile();
+    Object.assign(main, pad(24, 24, 24, 24));
+    uses.forEach(u => Object.assign(u, pad(24, 24, 24, 24)));
+    uses[2].boundVariables = { paddingLeft: { type: "VARIABLE_ALIAS", id: "V:space/200" } };
+    follow(main, "setBoundVariable", uses, (u, field, v) => { u.setBoundVariable(field, v); u[field] = 12; });
+    const b = boot({ nodes, selection: [root], collections: [COL], numbers: SPACE });
+    const r = await b.get("applyAutofixItem")(gapFix("5:0"));
+    eq(r.ok, true);
+    eq(uses.map(u => [u.itemSpacing, u.boundVariables.itemSpacing ? "bound" : "own"]), [[12, "bound"], [12, "bound"], [14, "own"]]);
+    // The row's own Fix goes the same way, and another variable on the instance is a value of its own.
+    main.boundVariables = {}; main.itemSpacing = 12;
+    uses.forEach(u => { u.itemSpacing = 12; delete u.boundVariables.itemSpacing; });
+    uses[1].boundVariables.itemSpacing = { type: "VARIABLE_ALIAS", id: "V:space/200" };
+    await b.send({ type: "autofix:apply", id: "5:0", issueType: "HARDCODED_SPACING", kind: "spacing", bindings: gapFix("5:0").bindings });
+    eq(uses.map(u => u.boundVariables.itemSpacing.id), ["V:space/300", "V:space/200", "V:space/300"]);
+  });
+
+  await test("a value changed inside another component is put back there, and its instances follow", async () => {
+    const { nodes, footer } = componentFile();
+    const ids = ["I9:1;1:1", "I9:2;1:1", "I9:3;1:1", "I2:1;1:1", "I9:4;2:1;1:1", "I9:6;2:1;1:1"];
+    const label = nodes["1:1"], writes = [];
+    const shadow = (y) => [{ type: "DROP_SHADOW", visible: true, offset: { x: 0, y }, radius: 4 }];
+    const inShell = ["I9:4;2:1;1:1", "I9:6;2:1;1:1"];
+    for (const id of ["1:1", ...ids]) {
+      const n = nodes[id];
+      let effects = shadow(id === "I2:1;1:1" || inShell.includes(id) ? 9 : 2);
+      n.effectStyleId = "";
+      Object.defineProperty(n, "effects", { get: () => effects, set: v => { effects = v; writes.push(id); if (id === "I2:1;1:1") inShell.forEach(i => { nodes[i].put(v); }); } });
+      n.put = v => { effects = v; n.effectStyleId = ""; };
+      n.setEffectStyleIdAsync = async s => { n.effectStyleId = s; };
+    }
+    follow(label, "setEffectStyleIdAsync", ids.map(i => nodes[i]), (n, s) => { n.put(shadow(2)); n.effectStyleId = s; });
+    const b = boot({ nodes, effectStyles: [{ id: "S:e", type: "EFFECT", name: "Card", effects: shadow(2) }] });
+    const line = b.get("getTokenIssueState")(label, "UNSTYLED_EFFECT").issue.lines[0];
+    const r = await b.get("applyAutofixItem")({ id: "1:1", issueType: "UNSTYLED_EFFECT", kind: "effect", bindings: [{ line: line.key, text: line.text, candidateId: "effectstyle:S:e" }] });
+    eq([r.ok, footer.id], [true, "1:0"]);
+    eq(ids.map(i => [nodes[i].effects[0].offset.y, nodes[i].effectStyleId]), [[2, "S:e"], [2, "S:e"], [2, "S:e"], [9, ""], [9, ""], [9, ""]]);
+    eq(writes, ["I2:1;1:1"]);
+  });
+
+  await test("an instance's own text formatting comes back, and a missing font stops the fix", async () => {
+    const make = (id, characters, size) => {
+      const t = makeNode({ id, type: "TEXT", name: "Label", characters, textStyleId: "", fontSize: size, fontName: { family: "Inter", style: size === 20 ? "Black" : "Bold" } });
+      t.getStyledTextSegments = () => [{ start: 0, end: t.characters.length, characters: t.characters, textStyleId: t.textStyleId, fontName: t.fontName, fontSize: t.fontSize, boundVariables: {} }];
+      t.setRangeTextStyleIdAsync = async (a, z, s) => { t.textStyleId = s; };
+      for (const f of ["FontName", "FontSize", "LineHeight", "LetterSpacing", "TextCase", "TextDecoration", "ParagraphSpacing", "ParagraphIndent", "ListSpacing"]) t["setRange" + f] = (a, z, v) => { t[f[0].toLowerCase() + f.slice(1)] = v; };
+      return t;
+    };
+    const main = make("6:1", "Title", 16), renamed = make("I7:1;6:1", "My card", 16), bigger = make("I7:2;6:1", "Title", 20);
+    const comp = makeNode({ id: "6:0", type: "COMPONENT", children: [main] });
+    const uses = [makeNode({ id: "7:1", type: "INSTANCE", children: [renamed] }), makeNode({ id: "7:2", type: "INSTANCE", children: [bigger] })];
+    comp.getInstancesAsync = async () => uses;
+    makeNode({ id: "p1", type: "PAGE", children: [comp, ...uses] });
+    main.setTextStyleIdAsync = async s => { for (const t of [main, renamed, bigger]) Object.assign(t, { textStyleId: s, fontSize: 16, fontName: { family: "Inter", style: "Bold" } }); };
+    const b = boot({ nodes: { "6:1": main, "I7:1;6:1": renamed, "I7:2;6:1": bigger } });
+    b.figma.getStyleByIdAsync = async id => ({ id, type: "TEXT", fontName: { family: "Inter", style: "Bold" } });
+    const item = { id: "6:1", issueType: "UNSTYLED_TEXT", kind: "text", candidateId: "textstyle:S:t" };
+    b.figma.loadFontAsync = async f => { if (f.style === "Black") throw new Error("no font"); };
+    const refused = await b.get("applyAutofixItem")(item);
+    eq([refused.ok, main.textStyleId, bigger.fontSize], [false, "", 20]);
+    b.figma.loadFontAsync = async () => {};
+    eq((await b.get("applyAutofixItem")(item)).ok, true);
+    eq([main, renamed, bigger].map(t => [t.textStyleId, t.fontSize, t.fontName.style, t.characters]), [["S:t", 16, "Bold", "Title"], ["S:t", 16, "Bold", "My card"], ["", 20, "Black", "Title"]]);
+  });
+
+  await test("source:apply that fixes nothing says so and doesn't scan", async () => {
+    const { nodes, main, root } = cardFile();
+    const b = boot({ nodes, selection: [root], collections: [COL], numbers: SPACE });
+    await b.send({ type: "run-audit", options: FILLS });
+    b.posted.length = 0;
+    await b.send({ type: "source:apply", key: "k", items: [gapFix("5:0", "99"), gapFix("gone")] });
+    eq(Object.keys(main.boundVariables), []);
+    eq(b.posted.filter(m => m.type !== "audit:progress"), [{ type: "source:result", key: "k", ok: false, fixed: 0 }]);
+  });
+
+  await test("Fix all after a canceled scan still scans everything again", async () => {
+    const { nodes, root } = cardFile();
+    const b = boot({ nodes, selection: [root], collections: [COL], numbers: SPACE });
+    await b.send({ type: "run-audit", options: FILLS });
+    await b.send({ type: "run-audit:cancel" });
+    b.posted.length = 0;
+    await b.send({ type: "autofix", items: [gapFix("5:1")], skipped: {} });
+    const r = b.posted.find(m => m.type === "audit-result");
+    eq([r.canceled, r.issues.map(i => i.id)], [false, ["5:2", "5:3"]]);
+  });
+
+  await test("Fix all says which layers are fixed as it goes, and a failed scan afterwards is reported", async () => {
+    const { nodes, root } = cardFile();
+    const b = boot({ nodes, selection: [root], collections: [COL], numbers: SPACE });
+    await b.send({ type: "run-audit", options: FILLS });
+    b.posted.length = 0;
+    await b.send({ type: "autofix", items: [gapFix("5:1"), gapFix("gone")], skipped: {} });
+    const batches = b.posted.filter(m => m.type === "autofix:progress" && m.phase === "batch");
+    eq(batches.flatMap(m => m.resolvedNow.map(i => [i.id, i.issueType])), [["5:1", "HARDCODED_SPACING"]]);
+    b.posted.length = 0;
+    Object.defineProperty(root, "children", { get() { throw new Error("boom"); } });
+    await b.send({ type: "autofix", items: [gapFix("gone")], skipped: {} });
+    eq(b.posted.map(m => m.type).slice(-2), ["autofix:done", "audit-error"]);
   });
 
   for (const [s, n] of results) console.log(s.padEnd(5), n);

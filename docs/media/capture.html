@@ -33,10 +33,10 @@
   .bar .t { display: flex; align-items: center; gap: 8px; }
   .bar .ic { width: 18px; height: 18px; border-radius: 4px; background: rgba(255,255,255,.9); color: #1f2328; font-size: 10px; display: grid; place-items: center; font-weight: 800; }
   .bar .x { opacity: .7; font-size: 16px; }
-  iframe { display: block; border: 0; width: 420px; background: #05080a; }
-  body.hero .win { right: 80px; top: 44px; transform: scale(.78); transform-origin: top right;
-    -webkit-mask-image: linear-gradient(#000 80%, transparent 99%); mask-image: linear-gradient(#000 80%, transparent 99%); }
-  body.hero iframe { height: 1000px; }
+  iframe { display: block; border: 0; width: 440px; height: 640px; background: #07090a; }
+  body.hero .win { right: 80px; top: 44px; transform: scale(.81); transform-origin: top right; }
+  body.panel iframe { height: 440px; }
+  body.ignored iframe { height: 280px; }
   body.panel { padding: 36px; background:
       radial-gradient(500px 420px at 70% 10%, rgba(163,230,53,.16), transparent 60%), var(--bg); }
   body.panel .win { position: relative; }
@@ -45,9 +45,9 @@
 <div class="copy" id="copy" hidden>
   <div class="brand"><img src="../../Favicon.svg" alt=""><span>Figma plugin · free &amp; open source</span></div>
   <h1>Find and fix<br><em>design-system drift.</em></h1>
-  <p class="lede">Audit a selection for detached instances, unstyled text and hardcoded colors, then snap them back to your variables and styles in one click.</p>
+  <p class="lede">Audit a selection for detached instances, unstyled text and hardcoded colors, spacing, radius and effects, then snap them back to your variables and styles in one click.</p>
   <div class="chips">
-    <span class="chip lime">Auto-fix to variables</span>
+    <span class="chip lime">Fix at source</span>
     <span class="chip">ΔE 2000 matching</span>
     <span class="chip">Detached relink</span>
     <span class="chip">100% local</span>
@@ -60,83 +60,79 @@
 <script>
 const params = new URLSearchParams(location.search);
 const mode = params.get("mode") || "hero";
-const menuKey = params.get("key") || "10:3:fill";
-document.body.className = mode === "hero" ? "hero" : "panel";
+document.body.className = mode === "hero" ? "hero" : "panel " + mode;
 if (mode === "hero") document.getElementById("copy").hidden = false;
 const F = document.getElementById("f");
 const send = (m) => F.contentWindow.postMessage({ pluginMessage: m }, "*");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const v = (id, name, color, deltaE, collection = "Semantic") =>
-  ({ id: "V:" + id, name, displayName: `${collection} / ${name}`, collectionName: collection, color, deltaE, score: deltaE < 2 ? 3 : 1, source: "variable" });
-const ts = (id, name) => ({ id: "textstyle:" + id, name, displayName: "Text styles / " + name, collectionName: "Text styles", score: 3, source: "style" });
-
-const issues = [
-  { id: "10:3", type: "ROGUE_FILL", name: "Trend badge", path: "Dashboard / Revenue card / Trend badge" },
-  { id: "10:1", type: "ROGUE_FILL", name: "Surface", path: "Dashboard / Revenue card / Surface" },
-  { id: "10:2", type: "UNSTYLED_TEXT", name: "Card title", path: "Dashboard / Revenue card / Card title" },
-  { id: "10:5", type: "DETACHED_INSTANCE", name: "Button / Primary", path: "Dashboard / Header / Button / Primary", detachedComponentName: "Button" },
-  { id: "10:4", type: "ROGUE_STROKE", name: "Divider", path: "Dashboard / Revenue card / Divider" },
-  { id: "10:6", type: "UNSTYLED_TEXT", name: "Caption", path: "Dashboard / Revenue card / Caption" },
-  { id: "10:7", type: "ROGUE_FILL", name: "Icon", path: "Dashboard / Sidebar / Nav item / Icon" },
-];
-// The row whose menu is captured goes first, so the menu has room to open below it.
-{
-  const firstId = menuKey.split(":").slice(0, 2).join(":");
-  const i = issues.findIndex((x) => x.id === firstId);
-  if (i > 0) issues.unshift(issues.splice(i, 1)[0]);
+// Demo data: two main components, a few single layers, and two values that need a choice.
+const TYPE = { fill: "ROGUE_FILL", stroke: "ROGUE_STROKE", text: "UNSTYLED_TEXT", spacing: "HARDCODED_SPACING", radius: "HARDCODED_RADIUS", effect: "UNSTYLED_EFFECT", detached: "DETACHED_INSTANCE" };
+const TOKENS = ["spacing", "radius", "effect"];
+const issues = [];
+function add(id, kind, name, label, text, more = {}) {
+  const lines = TOKENS.includes(kind) ? { lines: [{ key: label, label, text }] } : {};
+  issues.push({ id, type: TYPE[kind], name, path: "Dashboard / " + name, value: kind === "fill" || kind === "stroke" ? text + " 100%" : text, ...lines, ...more });
 }
-const candidatesByKey = {
-  "10:1:fill": { candidates: [v("s1", "surface/raised", "rgba(23,31,42,1)", 0.6), v("s2", "surface/default", "rgba(15,20,27,1)", 3.1), v("s3", "surface/sunken", "rgba(10,13,18,1)", 5.8)], recommendedId: "V:s1" },
-  "10:2:text": { candidates: [ts("h", "heading/sm"), ts("b", "body/md")], recommendedId: "textstyle:h" },
-  "10:4:stroke": { candidates: [v("b1", "border/subtle", "rgba(51,65,85,1)", 0.9), v("b2", "border/default", "rgba(71,85,105,1)", 4.2), Object.assign(v("b3", "slate/700", "rgba(51,65,85,1)", 0.9, "Primitives"), { score: 2 }) /* real ranking: semantic collections score +1 */], recommendedId: "V:b1" },
-  "10:3:fill": { candidates: [v("g1", "success/strong", "rgba(34,197,94,1)", 0.7), v("g2", "success/surface", "rgba(22,101,52,1)", 3.4), v("g3", "brand/primary", "rgba(163,230,53,1)", 4.6, "Brand")], recommendedId: "V:g1" },
-  "10:6:text": { candidates: [ts("s", "body/sm"), ts("c", "caption")], recommendedId: "textstyle:s" },
-  "10:7:fill": { candidates: [v("i1", "icon/muted", "rgba(148,163,184,1)", 0.4), v("i2", "text/secondary", "rgba(160,174,192,1)", 2.6)], recommendedId: "V:i1" },
-};
+function component(id, name, instances, props) {
+  props.forEach(([kind, label, text, count], p) => {
+    for (let i = 0; i < count; i++) {
+      const instanceId = `${id}${i % instances}:9`;
+      const layer = `${id}:${p + 1}${Math.floor(i / instances)}`;
+      add(`I${instanceId};${layer}`, kind, name, label, text, { source: { layerId: layer, componentId: id, name, editable: true, instanceId, match: text, text } });
+    }
+  });
+}
+component("20", "Card", 3, [["fill", "Fill", "#7C3AED", 6], ["spacing", "Gap", "12", 3], ["spacing", "Padding", "24", 3], ["radius", "Radius", "8", 3]]);
+component("30", "Footer", 4, [["text", "Text", "Bold 16", 8]]);
+add("40:1", "detached", "Button / Primary", "", "", { detachedComponentName: "Button", detachedSourceKey: "local:1" });
+add("40:2", "stroke", "Divider", "Stroke", "#E2E8F0");
+add("40:3", "effect", "Modal", "Drop shadow", "0 8 24");
+add("40:4", "radius", "Avatar", "Radius", "10");
+add("40:5", "spacing", "Card", "Gap", "20", { overrideOf: { componentId: "20", instanceId: "200:9" } });
 const ignoredIssues = [
-  { id: "11:1", type: "ROGUE_FILL", name: "Illustration / Sky", path: "Dashboard / Empty state / Illustration / Sky" },
-  { id: "11:2", type: "UNSTYLED_TEXT", name: "Legal footnote", path: "Dashboard / Footer / Legal footnote" },
+  { id: "50:1", type: TYPE.fill, name: "Illustration / Sky", path: "Dashboard / Empty state", value: "#0F172A 100%" },
+  { id: "50:2", type: TYPE.spacing, name: "Toolbar", path: "Dashboard / Toolbar", value: "Gap 14", lines: [{ key: "Gap", label: "Gap", text: "14" }], kept: true },
+  { id: "50:3", type: TYPE.text, name: "Legal footnote", path: "Dashboard / Footer", value: "Regular 11" },
 ];
-const summary = { total: 46, rogueFills: 18, unstyledText: 21, rogueStrokes: 4, detached: 3, scannedElements: 296, elementsWithIssues: 38, ignored: mode === "ignored" ? 2 : 0 };
+const token = (name, text = "", delta = "") => ({ id: "V:" + name, name, collectionName: "Size", text, delta, exact: !delta });
+const MATCHES = {
+  "#7C3AED": ["brand/primary", "#7C3AED"], "#E2E8F0": ["border/subtle", "#E2E8F0"], "Bold 16": ["Body Strong"],
+  "Gap 12": [token("space/300", "12")], "Padding 24": [token("space/600", "24")], "Radius 8": [token("radius/200", "8")], "Drop shadow 0 8 24": [token("elevation/200")],
+  "Radius 10": [token("radius/200", "8", "−2"), token("radius/300", "12", "+2")], "Gap 20": [token("space/400", "16", "−4"), token("space/600", "24", "+4")],
+};
+function matchFor(m) {
+  const issue = issues.find((i) => i.type === TYPE[m.kind] && (i.id === m.id || (i.source && i.source.layerId === m.id)));
+  if (issue.lines) return { lines: issue.lines.map((l) => ({ key: l.key, text: l.text, candidates: MATCHES[`${l.label} ${l.text}`] || [] })) };
+  const [name, color] = MATCHES[issue.value.replace(" 100%", "")];
+  return { candidates: [{ id: "V:" + name, name, color, deltaE: 0 }], recommendedId: "V:" + name };
+}
+const summary = { total: issues.length, scannedElements: 60, elementsWithIssues: 17, ignored: ignoredIssues.length };
 
 window.addEventListener("message", (e) => {
   const m = e.data && e.data.pluginMessage; if (!m) return;
-  if (m.type === "run-audit") setTimeout(() => send({ type: "audit-result", issues, ignoredIssues: mode === "ignored" ? ignoredIssues : [], summary }), 30);
-  else if (m.type === "autofix:candidates") {
-    const r = candidatesByKey[m.key] || { candidates: [], recommendedId: null };
-    setTimeout(() => send(Object.assign({ type: "autofix:candidates", key: m.key, debug: { libraryCollections: 0, libraryVariables: 0 } }, r)), 15);
-  } else if (m.type === "get-saved-options") setTimeout(() => send({ type: "saved-options", options: null }), 5);
+  if (m.type === "run-audit") setTimeout(() => send({ type: "audit-result", issues, ignoredIssues, summary }), 30);
+  else if (m.type === "autofix:candidates") setTimeout(() => send({ type: "autofix:candidates", key: m.key, ...matchFor(m) }), 5);
+  else if (m.type === "source:usage") setTimeout(() => send({ type: "source:usage", key: m.key, total: 10, outside: 5, ok: true }), 5);
+  else if (m.type === "get-saved-options") setTimeout(() => send({ type: "saved-options", options: null }), 5);
 });
 
 (async () => {
   await new Promise((res) => { F.onload = res; F.src = "../../ui.html?" + Date.now(); });
-  F.contentWindow.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 16);
   const ns = F.contentDocument.createElement("style");
   ns.textContent = "*,*::before,*::after{transition:none !important;animation:none !important}";
   F.contentDocument.head.appendChild(ns);
   await sleep(300);
-  F.contentDocument.getElementById("scanBtn").click();
-  await sleep(1500);
   const doc = F.contentDocument;
-  if (mode !== "hero") {
-    F.style.height = (Number(params.get("h")) || (mode === "menu" ? 720 : 780)) + "px";
-    await sleep(1500);
-  }
-  if (mode === "menu") {
-    // Capture-only: headless Chrome resizes the viewport to take the screenshot, and the plugin
-    // (correctly) closes open dropdowns on resize. Keep this one open for the picture.
-    F.contentWindow.closeAllFixDropdowns = () => {};
-    F.contentWindow.closeOffscreenDropdowns = () => {};
-    for (let i = 0; i < 3 && !doc.querySelector(".fixMenu.isOpen"); i++) {
-      doc.querySelector(`.fixTrigger[data-issue-key="${menuKey}"]`).click();
-      await sleep(600);
-    }
-  }
+  const click = async (el) => { el.click(); await sleep(200); };
+  await click(doc.getElementById("primaryBtn"));
+  await sleep(1200);
+  if (mode === "menu") await click(doc.querySelector(".row.group"));
   if (mode === "ignored") {
-    doc.getElementById("ignoredLink").click();
-    await sleep(300);
+    await click(doc.getElementById("moreBtn"));
+    await click(Array.from(doc.querySelectorAll(".menuItem")).find((i) => i.textContent.startsWith("Ignored")));
   }
+  if (doc.activeElement) doc.activeElement.blur();
   document.body.dataset.ready = "true";
 })();
 </script>
