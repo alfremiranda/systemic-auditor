@@ -136,6 +136,34 @@ const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b }, opacity: 1, vis
     assert.ok(detached._removed, "original detached node was not removed");
   });
 
+  await test("detached relink leaves what already matches the component alone, so its variables stay", async () => {
+    const purple = (extra) => ({ type: "SOLID", visible: true, opacity: 1, blendMode: "NORMAL", color: { r: 0.4862745, g: 0.2274510, b: 0.9294118 }, ...extra });
+    const own = { boundVariables: { color: { type: "VARIABLE_ALIAS", id: "V:own" } } };
+    const relink = async (props) => {
+      const detached = makeNode({ id: "k:root", type: "FRAME", name: "Card", x: 0, y: 0, detachedInfo: { type: "local", componentId: "comp:k" }, remove() {}, ...props });
+      detached.parent = { children: [detached], insertChild(i, n) { this.children.splice(i, 0, n); } };
+      // Like Figma, setting a value disconnects the variable it had.
+      const wrote = [];
+      const instance = makeNode({ id: "k:fresh", type: "INSTANCE", name: "", x: 0, y: 0, resizeWithoutConstraints() {} });
+      const values = {
+        fills: [{ ...purple(), color: { r: 0.48627451062202454, g: 0.22745098173618317, b: 0.929411768913269 }, boundVariables: { color: { type: "VARIABLE_ALIAS", id: "V:brand" } } }],
+        effects: [{ type: "DROP_SHADOW", radius: 8, boundVariables: {} }], cornerRadius: 8, topLeftRadius: 8, itemSpacing: 12,
+      };
+      for (const k of Object.keys(values)) Object.defineProperty(instance, k, { get: () => values[k], set: (v) => { wrote.push(k); values[k] = v; }, enumerable: true });
+      const b = boot({ nodes: { "k:root": detached, "comp:k": { id: "comp:k", type: "COMPONENT", createInstance: () => instance } } });
+      const r = await b.get("applyAutofixItem")({ id: "k:root", issueType: "DETACHED_INSTANCE", kind: "detached", candidateId: "" });
+      assert.strictEqual(r.ok, true, JSON.stringify(r));
+      return { wrote, values };
+    };
+    const same = { fills: [purple()], effects: [{ type: "DROP_SHADOW", radius: 8 }], cornerRadius: 8, topLeftRadius: 8, itemSpacing: 12 };
+    eq((await relink(same)).wrote, [], "nothing changed on the frame");
+    const changed = await relink({ ...same, fills: [solid(1, 0, 0)], topLeftRadius: 4 });
+    eq(changed.wrote, ["fills", "topLeftRadius"], "only what was changed on the frame");
+    eq(changed.values.fills, [solid(1, 0, 0)]);
+    eq((await relink({ ...same, fills: [purple(own)] })).wrote, ["fills"], "the frame's own variable");
+    eq((await relink({ ...same, fills: [{ ...purple(), color: { r: 0.4862745, g: 0.2313725, b: 0.9294118 } }] })).wrote, ["fills"], "one step of one color channel");
+  });
+
   await test("detached relink replays root layout in order (sizing -> resize -> auto-layout) and skips mixed cornerRadius", async () => {
     const mixed = Symbol("mixed-corner");
     const detached = makeNode({

@@ -1813,7 +1813,7 @@
         const values = el("div", "values");
         const buttons = [];
         if (isDetached) {
-          const line = valueLine("Detached");
+          const line = valueLine({ text: "Detached" });
           const btn = tokenButton(`token ${key}`, () => ({
             items: [{ text: issue.detachedSourceMissing ? "Its library isn’t available in this file." : `Relinks to ${issue.detachedComponentName || "its component"}, and keeps the changes made here.` }, "rule", keepOption(issue)],
             role: "menu", label: "Detached frame", align: "left",
@@ -2873,6 +2873,8 @@
           send({ type: "resize", width: Math.max(UI_MIN_W, Math.round(from.w + dx)), height: Math.max(UI_MIN_H, Math.round(from.h + dy)) });
         });
         for (const end of ["pointerup", "pointercancel"]) handle.addEventListener(end, () => { from = null; });
+        // Never start selecting the text the pointer crosses.
+        handle.addEventListener("mousedown", (e) => e.preventDefault());
       }
 
       render();

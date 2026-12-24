@@ -560,6 +560,18 @@ function captureProps(node: SceneNode, override: InstanceOverride, specs: readon
   }
 }
 
+// Whether writing `stored` would change nothing you can see. Colors are compared rounded, since
+// a typed hex and a variable's value differ in the last decimals. Paints or effects that carry
+// their own variables only count as the same when those are the same too.
+function isSameValue(current: unknown, stored: unknown): boolean {
+  if (typeof stored !== "object" || stored === null) return current === stored;
+  const plain = (value: unknown, withVariables: boolean) =>
+    JSON.stringify(value, (key, v: unknown) =>
+      key === "boundVariables" && !withVariables ? undefined : typeof v === "number" ? Math.round(v * 1000) / 1000 : v);
+  const hasVariables = /"boundVariables":\{"/.test(plain(stored, true) || "");
+  return plain(current, hasVariables) === plain(stored, hasVariables);
+}
+
 function applyProps(node: SceneNode, override: InstanceOverride, specs: readonly PropSpec[]): void {
   const target = node as unknown as PropBag;
   const stored = override as unknown as PropBag;
@@ -568,6 +580,8 @@ function applyProps(node: SceneNode, override: InstanceOverride, specs: readonly
     const value = stored[key];
     const valid = kind === "number" ? typeof value === "number" : kind === "boolean" ? typeof value === "boolean" : !!value;
     if (!valid) continue;
+    // Writing a value the component already has would only disconnect its variable or style.
+    if (isSameValue(target[key], value)) continue;
     try {
       target[key] = kind === "paints" ? (value as readonly unknown[]).slice() : value;
     } catch {

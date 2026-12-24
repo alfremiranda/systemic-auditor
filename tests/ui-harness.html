@@ -108,7 +108,12 @@ const csvOf = async () => {
   let csv = "";
   const origBlob = W().Blob;
   W().Blob = function (parts) { csv = parts.join(""); return new origBlob(parts); };
+  // Don't leave files in the Downloads folder.
+  const anchor = W().HTMLAnchorElement.prototype;
+  const origClick = anchor.click;
+  anchor.click = () => {};
   await more("Export CSV");
+  anchor.click = origClick;
   W().Blob = origBlob;
   return csv.split("\r\n");
 };
@@ -464,6 +469,7 @@ T.all = async function () {
     Q("#ring").focus(); D().dispatchEvent(new (W().KeyboardEvent)("keydown", { key: "Shift" }));
     check("the ring can be focused, and points at it", D().activeElement === $("ring") && $("ring").getAttribute("aria-describedby") === "scanNotes", "");
     check("a single frame of a source is a plain row, ready to relink", names().join() === "Header" && fixOf("14:9:detached").textContent === "Relink", names().join());
+    check("its line says what it is and what it relinks to", /^Detached\s*→\s*Section header/.test(rowOf("14:9:detached").querySelector(".value").textContent.trim()), rowOf("14:9:detached").querySelector(".value").textContent);
     check("Fix all relinks it, and skips the unreachable ones and its fill", JSON.stringify(ev("fixAllPlan()").items.map((i) => i.id + i.issueType)) === '["14:9DETACHED_INSTANCE"]', JSON.stringify(ev("fixAllPlan()").items));
     await click("#tabChoice");
     check("frames from one source are one row, where the first one was found", names().join() === "Card,9:30,Header" && group("Card").querySelector(".rowAside").textContent === "3 frames", names().join());
